@@ -12,7 +12,6 @@ class Stream;
 typedef std::vector<JSONValue> JSONArray;
 typedef std::map<std::string, JSONValue> JSONObject;
 
-/// JSON value types.
 enum JSONType
 {
     JSON_NULL = 0,
@@ -24,7 +23,7 @@ enum JSONType
     MAX_JSON_TYPES
 };
 
-/// JSON data union.
+/// Aggregate of possible JSON primitive values.
 struct JSONData
 {
     union
@@ -36,165 +35,116 @@ struct JSONData
     };
 };
 
-/// JSON value. Stores a boolean, string or number, or either an array or dictionary-like collection of nested values.
+/// JSON value, being either a primitive, array or dictionary.
 class JSONValue
 {
     friend class JSONFile;
-    
+
 public:
-    /// Construct a null value.
     JSONValue();
-    /// Copy-construct.
     JSONValue(const JSONValue& value);
-    /// Construct from a boolean.
     JSONValue(bool value);
-    /// Construct from an integer number.
     JSONValue(int value);
-    /// Construct from an unsigned integer number.
-    JSONValue(unsigned value);
-    /// Construct from a floating point number.
+    JSONValue(uint32_t value);
     JSONValue(float value);
-    /// Construct from a floating point number.
     JSONValue(double value);
-    /// Construct from a string.
     JSONValue(const std::string& value);
-    /// Construct from a C string.
     JSONValue(const char* value);
-    /// Construct from a JSON object.
     JSONValue(const JSONArray& value);
-    /// Construct from a JSON object.
     JSONValue(const JSONObject& value);
-    /// Destruct.
     ~JSONValue();
-    
-    /// Assign a JSON value.
+
     JSONValue& operator = (const JSONValue& rhs);
-    /// Assign a boolean.
     JSONValue& operator = (bool rhs);
-    /// Assign an integer number.
     JSONValue& operator = (int rhs);
-    /// Assign an unsigned integer number.
-    JSONValue& operator = (unsigned rhs);
-    /// Assign a floating point number.
+    JSONValue& operator = (uint32_t rhs);
     JSONValue& operator = (float rhs);
-    /// Assign a floating point number.
     JSONValue& operator = (double rhs);
-    /// Assign a string.
     JSONValue& operator = (const std::string& value);
-    /// Assign a C string.
     JSONValue& operator = (const char* value);
-    /// Assign a JSON array.
     JSONValue& operator = (const JSONArray& value);
-    /// Assign a JSON object.
     JSONValue& operator = (const JSONObject& value);
-    /// Index as an array. Becomes an array if was not before.
+    /// Return array element. Converts the value to an array first if necessary. The index must be within the array size.
     JSONValue& operator [] (size_t index);
-    /// Const index as an array. Return a null value if not an array.
+    /// Return array element, or EMPTY if not an array. The index must be within the array size.
     const JSONValue& operator [] (size_t index) const;
-    /// Index as an object. Becomes an object if was not before.
+    /// Return object member, creating it if necessary. Converts the value to an object first if necessary.
     JSONValue& operator [] (const std::string& key);
-    /// Const index as an object. Return a null value if not an object.
+    /// Return object member, or EMPTY if not found or not an object.
     const JSONValue& operator [] (const std::string& key) const;
-    /// Test for equality with another JSON value.
     bool operator == (const JSONValue& rhs) const;
-    /// Test for inequality.
     bool operator != (const JSONValue& rhs) const { return !(*this == rhs); }
-    
-    /// Parse from a string. Return true on success.
+
+    /// Parse from JSON text. Return true on success.
     bool FromString(const std::string& str);
-    /// Parse from a C string. Return true on success.
+    /// Parse from JSON text. Return true on success.
     bool FromString(const char* string);
-    /// Parse from a binary stream.
-    void FromBinary(Stream& source);
-    /// Write to a string. Called recursively to write nested values.
+    /// Read from the engine's binary JSON representation.
+    void FromBinary(Stream& src);
+    /// Append as JSON text to the destination string, with spacing as number of spaces per indent level.
     void ToString(std::string& dest, int spacing = 2, int indent = 0) const;
-    /// Return as string.
+    /// Return as JSON text, with spacing as number of spaces per indent level.
     std::string ToString(int spacing = 2) const;
-    /// Serialize to a binary stream.
+    /// Write in the engine's binary JSON representation.
     void ToBinary(Stream& dest) const;
-    
-    /// Push a value at the end. Becomes an array if was not before.
+
+    /// Append an array element. Converts the value to an array first if necessary.
     void Push(const JSONValue& value);
-    /// Insert a value at position. Becomes an array if was not before.
+    /// Insert an array element. Converts the value to an array first if necessary.
     void Insert(size_t index, const JSONValue& value);
-    /// Remove the last value. No-op if not an array.
+    /// Remove the last array element. No-op if not an array.
     void Pop();
-    /// Remove indexed value. No-op if not an array.
+    /// Remove an array element. No-op if not an array.
     void Erase(size_t pos);
-    /// Resize array. Becomes an array if was not before.
+    /// Resize array. Converts the value to an array first if necessary.
     void Resize(size_t newSize);
-    /// Insert an associative value. Becomes an object if was not before.
+    /// Set an object member. Converts the value to an object first if necessary.
     void Insert(const std::pair<std::string, JSONValue>& pair);
-    /// Remove an associative value. No-op if not an object.
+    /// Remove an object member. No-op if not an object.
     void Erase(const std::string& key);
-    /// Clear array or object. No-op otherwise.
+    /// Remove all elements of an array or object, retaining the type.
     void Clear();
-    /// Set to an empty array.
     void SetEmptyArray();
-    /// Set to an empty object.
     void SetEmptyObject();
-    /// Set to null value.
     void SetNull();
-    
-    /// Return number of values for objects or arrays, or 0 otherwise.
+
+    /// Return number of array elements or object members, or 0 for other types.
     size_t Size() const;
-    /// Return whether an object or array is empty. Return false if not an object or array.
+    /// Return whether array or object has no elements. Return false for other types.
     bool Empty() const;
-    
-    /// Return type.
+
     JSONType Type() const { return type; }
-    /// Return whether is null.
     bool IsNull() const { return type == JSON_NULL; }
-    /// Return whether is a bool.
     bool IsBool() const { return type == JSON_BOOL; }
-    /// Return whether is a number.
     bool IsNumber() const { return type == JSON_NUMBER; }
-    /// Return whether is a string.
     bool IsString() const { return type == JSON_STRING; }
-    /// Return whether is an array.
     bool IsArray() const { return type == JSON_ARRAY; }
-    /// Return whether is an object.
     bool IsObject() const { return type == JSON_OBJECT; }
-    /// Return value as a bool, or false on type mismatch.
+    /// Return bool value, or false if not a bool. The other getters similarly return a default value on type mismatch.
     bool GetBool() const { return type == JSON_BOOL ? data.boolValue : false; }
-    /// Return value as a number, or zero on type mismatch.
     double GetNumber() const { return type == JSON_NUMBER ? data.numberValue : 0.0; }
-    /// Return value as a string, or empty string on type mismatch.
     const std::string& GetString() const { return type == JSON_STRING ? *(reinterpret_cast<const std::string*>(data.objectValue)) : emptyString; }
-    /// Return value as an array, or empty on type mismatch.
     const JSONArray& GetArray() const { return type == JSON_ARRAY ? *(reinterpret_cast<const JSONArray*>(data.objectValue)) : emptyJSONArray; }
-    /// Return value as an object, or empty on type mismatch.
     const JSONObject& GetObject() const { return type == JSON_OBJECT ? *(reinterpret_cast<const JSONObject*>(data.objectValue)) : emptyJSONObject; }
-    /// Return whether has an associative value.
+    /// Return whether is an object that has the member.
     bool Contains(const std::string& key) const;
-    
-    /// Empty (null) value.
+
     static const JSONValue EMPTY;
-    /// Empty string
     static const std::string emptyString;
-    /// Empty array.
     static const JSONArray emptyJSONArray;
-    /// Empty object.
     static const JSONObject emptyJSONObject;
-    
+
 private:
-    /// Parse from a char buffer. Return true on success.
     bool Parse(const char*&pos, const char*& end);
-    /// Assign a new type and perform the necessary dynamic allocation / deletion.
     void SetType(JSONType newType);
-    
-    /// Append a string in JSON format into the destination.
+    void CopyFrom(const JSONValue& rhs);
+
     static void WriteJSONString(std::string& dest, const std::string& str);
-    /// Append indent spaces to the destination.
     static void WriteIndent(std::string& dest, int indent);
-    /// Read a string in JSON format from a stream. Return true on success.
     static bool ReadJSONString(std::string& dest, const char*& pos, const char*& end, bool inQuote);
-    /// Match until the end of a string. Return true if successfully matched.
     static bool MatchString(const char* str, const char*& pos, const char*& end);
-    /// Scan until a character is found. Return true if successfully matched.
     static bool MatchChar(char c, const char*& pos, const char*& end);
 
-    /// Return next char from buffer. Return true on success or false if the stream ended.
     static bool NextChar(char& dest, const char*& pos, const char*& end, bool skipWhiteSpace)
     {
         while (pos < end)
@@ -208,8 +158,6 @@ private:
         return false;
     }
     
-    /// Type.
     JSONType type;
-    /// Value data.
     JSONData data;
 };

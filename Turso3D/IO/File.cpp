@@ -1,7 +1,7 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "File.h"
-#include "FileSystem.h"
+#include "FS.h"
 
 #include <cstdio>
 
@@ -42,12 +42,12 @@ bool File::Open(const std::string& fileName, FileMode fileMode)
     if (fileName.empty())
         return false;
     
-    handle = fopen(NativePath(fileName).c_str(), openModes[fileMode]);
+    handle = fopen(FS::NativePath(fileName).c_str(), openModes[fileMode]);
 
     // If file did not exist in readwrite mode, retry with write-update mode
     if (fileMode == FILE_READWRITE && !handle)
     {
-        handle = fopen(NativePath(fileName).c_str(), openModes[fileMode + 1]);
+        handle = fopen(FS::NativePath(fileName).c_str(), openModes[fileMode + 1]);
     }
     
     if (!handle)

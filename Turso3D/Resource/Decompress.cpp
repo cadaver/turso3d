@@ -31,15 +31,15 @@
 
    -------------------------------------------------------------------------- */
 
-static int Unpack565( unsigned char const* packed, unsigned char* colour )
+static int Unpack565( uint8_t const* packed, uint8_t* colour )
 {
     // build the packed value
     int value = ( int )packed[0] | ( ( int )packed[1] << 8 );
 
     // get the components in the stored range
-    unsigned char red = ( unsigned char )( ( value >> 11 ) & 0x1f );
-    unsigned char green = ( unsigned char )( ( value >> 5 ) & 0x3f );
-    unsigned char blue = ( unsigned char )( value & 0x1f );
+    uint8_t red = ( uint8_t )( ( value >> 11 ) & 0x1f );
+    uint8_t green = ( uint8_t )( ( value >> 5 ) & 0x3f );
+    uint8_t blue = ( uint8_t )( value & 0x1f );
 
     // scale up to 8 bits
     colour[0] = ( red << 3 ) | ( red >> 2 );
@@ -51,13 +51,13 @@ static int Unpack565( unsigned char const* packed, unsigned char* colour )
     return value;
 }
 
-static void DecompressColourDXT( unsigned char* rgba, void const* block, bool isDxt1 )
+static void DecompressColourDXT( uint8_t* rgba, void const* block, bool isDxt1 )
 {
     // get the block bytes
-    unsigned char const* bytes = reinterpret_cast< unsigned char const* >( block );
+    uint8_t const* bytes = reinterpret_cast< uint8_t const* >( block );
 
     // unpack the endpoints
-    unsigned char codes[16];
+    uint8_t codes[16];
     int a = Unpack565( bytes, codes );
     int b = Unpack565( bytes + 2, codes + 4 );
 
@@ -69,13 +69,13 @@ static void DecompressColourDXT( unsigned char* rgba, void const* block, bool is
 
         if( isDxt1 && a <= b )
         {
-            codes[8 + i] = ( unsigned char )( ( c + d )/2 );
+            codes[8 + i] = ( uint8_t )( ( c + d )/2 );
             codes[12 + i] = 0;
         }
         else
         {
-            codes[8 + i] = ( unsigned char )( ( 2*c + d )/3 );
-            codes[12 + i] = ( unsigned char )( ( c + 2*d )/3 );
+            codes[8 + i] = ( uint8_t )( ( 2*c + d )/3 );
+            codes[12 + i] = ( uint8_t )( ( c + 2*d )/3 );
         }
     }
 
@@ -84,11 +84,11 @@ static void DecompressColourDXT( unsigned char* rgba, void const* block, bool is
     codes[12 + 3] = ( isDxt1 && a <= b ) ? 0 : 255;
 
     // unpack the indices
-    unsigned char indices[16];
+    uint8_t indices[16];
     for( int i = 0; i < 4; ++i )
     {
-        unsigned char* ind = indices + 4*i;
-        unsigned char packed = bytes[4 + i];
+        uint8_t* ind = indices + 4*i;
+        uint8_t packed = bytes[4 + i];
 
         ind[0] = packed & 0x3;
         ind[1] = ( packed >> 2 ) & 0x3;
@@ -99,25 +99,25 @@ static void DecompressColourDXT( unsigned char* rgba, void const* block, bool is
     // store out the colours
     for( int i = 0; i < 16; ++i )
     {
-        unsigned char offset = 4*indices[i];
+        uint8_t offset = 4*indices[i];
         for( int j = 0; j < 4; ++j )
             rgba[4*i + j] = codes[offset + j];
     }
 }
 
-static void DecompressAlphaDXT3( unsigned char* rgba, void const* block )
+static void DecompressAlphaDXT3( uint8_t* rgba, void const* block )
 {
-    unsigned char const* bytes = reinterpret_cast< unsigned char const* >( block );
+    uint8_t const* bytes = reinterpret_cast< uint8_t const* >( block );
 
     // unpack the alpha values pairwise
     for( int i = 0; i < 8; ++i )
     {
         // quantise down to 4 bits
-        unsigned char quant = bytes[i];
+        uint8_t quant = bytes[i];
 
         // unpack the values
-        unsigned char lo = quant & 0x0f;
-        unsigned char hi = quant & 0xf0;
+        uint8_t lo = quant & 0x0f;
+        uint8_t hi = quant & 0xf0;
 
         // convert back up to bytes
         rgba[8*i + 3] = lo | ( lo << 4 );
@@ -125,22 +125,22 @@ static void DecompressAlphaDXT3( unsigned char* rgba, void const* block )
     }
 }
 
-static void DecompressAlphaDXT5( unsigned char* rgba, void const* block )
+static void DecompressAlphaDXT5( uint8_t* rgba, void const* block )
 {
     // get the two alpha values
-    unsigned char const* bytes = reinterpret_cast< unsigned char const* >( block );
+    uint8_t const* bytes = reinterpret_cast< uint8_t const* >( block );
     int alpha0 = bytes[0];
     int alpha1 = bytes[1];
 
     // compare the values to build the codebook
-    unsigned char codes[8];
-    codes[0] = ( unsigned char )alpha0;
-    codes[1] = ( unsigned char )alpha1;
+    uint8_t codes[8];
+    codes[0] = ( uint8_t )alpha0;
+    codes[1] = ( uint8_t )alpha1;
     if( alpha0 <= alpha1 )
     {
         // use 5-alpha codebook
         for( int i = 1; i < 5; ++i )
-            codes[1 + i] = ( unsigned char )( ( ( 5 - i )*alpha0 + i*alpha1 )/5 );
+            codes[1 + i] = ( uint8_t )( ( ( 5 - i )*alpha0 + i*alpha1 )/5 );
         codes[6] = 0;
         codes[7] = 255;
     }
@@ -148,13 +148,13 @@ static void DecompressAlphaDXT5( unsigned char* rgba, void const* block )
     {
         // use 7-alpha codebook
         for( int i = 1; i < 7; ++i )
-            codes[1 + i] = ( unsigned char )( ( ( 7 - i )*alpha0 + i*alpha1 )/7 );
+            codes[1 + i] = ( uint8_t )( ( ( 7 - i )*alpha0 + i*alpha1 )/7 );
     }
 
     // decode the indices
-    unsigned char indices[16];
-    unsigned char const* src = bytes + 2;
-    unsigned char* dest = indices;
+    uint8_t indices[16];
+    uint8_t const* src = bytes + 2;
+    uint8_t* dest = indices;
     for( int i = 0; i < 2; ++i )
     {
         // grab 3 bytes
@@ -169,7 +169,7 @@ static void DecompressAlphaDXT5( unsigned char* rgba, void const* block )
         for( int j = 0; j < 8; ++j )
         {
             int index = ( value >> 3*j ) & 0x7;
-            *dest++ = ( unsigned char )index;
+            *dest++ = ( uint8_t )index;
         }
     }
 
@@ -178,13 +178,13 @@ static void DecompressAlphaDXT5( unsigned char* rgba, void const* block )
         rgba[4*i + 3] = codes[indices[i]];
 }
 
-static void DecompressDXT( unsigned char* rgba, const void* block, ImageFormat format)
+static void DecompressDXT( uint8_t* rgba, const void* block, TextureFormat format)
 {
     // get the block locations
     void const* colourBlock = block;
     void const* alphaBock = block;
     if( format == FMT_DXT3 || format == FMT_DXT5)
-        colourBlock = reinterpret_cast< unsigned char const* >( block ) + 8;
+        colourBlock = reinterpret_cast< uint8_t const* >( block ) + 8;
 
     // decompress colour
     DecompressColourDXT( rgba, colourBlock, format == FMT_DXT1 );
@@ -196,10 +196,10 @@ static void DecompressDXT( unsigned char* rgba, const void* block, ImageFormat f
         DecompressAlphaDXT5( rgba, alphaBock );
 }
 
-void DecompressImageDXT( unsigned char* rgba, const void* blocks, int width, int height, ImageFormat format )
+void DecompressImageDXT( uint8_t* rgba, const void* blocks, int width, int height, TextureFormat format )
 {
     // initialise the block input
-    unsigned char const* sourceBlock = reinterpret_cast< unsigned char const* >( blocks );
+    uint8_t const* sourceBlock = reinterpret_cast< uint8_t const* >( blocks );
     int bytesPerBlock = format == FMT_DXT1 ? 8 : 16;
 
     // loop over blocks
@@ -208,11 +208,11 @@ void DecompressImageDXT( unsigned char* rgba, const void* blocks, int width, int
         for( int x = 0; x < width; x += 4 )
         {
             // decompress the block
-            unsigned char targetRgba[4*16];
+            uint8_t targetRgba[4*16];
             DecompressDXT( targetRgba, sourceBlock, format );
 
             // write the decompressed pixels to the correct image locations
-            unsigned char const* sourcePixel = targetRgba;
+            uint8_t const* sourcePixel = targetRgba;
             for( int py = 0; py < 4; ++py )
             {
                 for( int px = 0; px < 4; ++px )
@@ -222,7 +222,7 @@ void DecompressImageDXT( unsigned char* rgba, const void* blocks, int width, int
                     int sy = y + py;
                     if( sx < width && sy < height )
                     {
-                        unsigned char* targetPixel = rgba + 4*( width*sy + sx );
+                        uint8_t* targetPixel = rgba + 4*( width*sy + sx );
 
                         // copy the rgba value
                         for( int i = 0; i < 4; ++i )
@@ -265,8 +265,8 @@ misrepresented as being the original software.
 
 #define _CLAMP_(X,Xmin,Xmax) ( (X)<(Xmax) ? ( (X)<(Xmin)?(Xmin):(X) ) : (Xmax) )
 
-unsigned int ETC_FLIP =  0x01000000;
-unsigned int ETC_DIFF = 0x02000000;
+uint32_t ETC_FLIP =  0x01000000;
+uint32_t ETC_DIFF = 0x02000000;
 const int mod[8][4]={{2, 8,-2,-8},
                     {5, 17, -5, -17},
                     {9, 29, -9, -29},
@@ -277,10 +277,10 @@ const int mod[8][4]={{2, 8,-2,-8},
                     {47, 183, -47, -183}};
 
 // lsb: hgfedcba ponmlkji msb: hgfedcba ponmlkji due to endianness
-static unsigned long ModifyPixel(int red, int green, int blue, int x, int y, unsigned long modBlock, int modTable)
+static uint32_t ModifyPixel(int red, int green, int blue, int x, int y, uint32_t modBlock, int modTable)
 {
     int index = x*4+y, pixelMod;
-    unsigned long mostSig = modBlock<<1;
+    uint32_t mostSig = modBlock<<1;
     if (index<8)    //hgfedcba
         pixelMod = mod[modTable][((modBlock>>(index+24))&0x1)+((mostSig>>(index+8))&0x2)];
     else    // ponmlkj
@@ -293,17 +293,17 @@ static unsigned long ModifyPixel(int red, int green, int blue, int x, int y, uns
     return ((blue<<16) + (green<<8) + red)|0xff000000;
 }
 
-static void DecompressETC(unsigned char* pDestData, const void* pSrcData)
+static void DecompressETC(uint8_t* pDestData, const void* pSrcData)
 {
-    unsigned long blockTop, blockBot, *input = (unsigned long*)pSrcData, *output;
-    unsigned char red1, green1, blue1, red2, green2, blue2;
+    uint32_t blockTop, blockBot, *input = (uint32_t*)pSrcData, *output;
+    uint8_t red1, green1, blue1, red2, green2, blue2;
     bool bFlip, bDiff;
     int modtable1,modtable2;
 
     blockTop = *(input++);
     blockBot = *(input++);
 
-    output = (unsigned long*)pDestData;
+    output = (uint32_t*)pDestData;
     // check flipbit
     bFlip = (blockTop & ETC_FLIP) != 0;
     bDiff = (blockTop & ETC_DIFF) != 0;
@@ -311,18 +311,18 @@ static void DecompressETC(unsigned char* pDestData, const void* pSrcData)
     if(bDiff)
     {    // differential mode 5 colour bits + 3 difference bits
         // get base colour for subblock 1
-        blue1 = (unsigned char)((blockTop&0xf80000)>>16);
-        green1 = (unsigned char)((blockTop&0xf800)>>8);
-        red1 = (unsigned char)(blockTop&0xf8);
+        blue1 = (uint8_t)((blockTop&0xf80000)>>16);
+        green1 = (uint8_t)((blockTop&0xf800)>>8);
+        red1 = (uint8_t)(blockTop&0xf8);
 
         // get differential colour for subblock 2
         signed char blues = (signed char)(blue1>>3) + ((signed char) ((blockTop & 0x70000) >> 11)>>5);
         signed char greens = (signed char)(green1>>3) + ((signed char)((blockTop & 0x700) >>3)>>5);
         signed char reds = (signed char)(red1>>3) + ((signed char)((blockTop & 0x7)<<5)>>5);
 
-        blue2 = (unsigned char)blues;
-        green2 = (unsigned char)greens;
-        red2 = (unsigned char)reds;
+        blue2 = (uint8_t)blues;
+        green2 = (uint8_t)greens;
+        red2 = (uint8_t)reds;
 
         red1 = red1 +(red1>>5);    // copy bits to lower sig
         green1 = green1 + (green1>>5);    // copy bits to lower sig
@@ -335,19 +335,19 @@ static void DecompressETC(unsigned char* pDestData, const void* pSrcData)
     else
     {    // individual mode 4 + 4 colour bits
         // get base colour for subblock 1
-        blue1 = (unsigned char)((blockTop&0xf00000)>>16);
+        blue1 = (uint8_t)((blockTop&0xf00000)>>16);
         blue1 = blue1 +(blue1>>4);    // copy bits to lower sig
-        green1 = (unsigned char)((blockTop&0xf000)>>8);
+        green1 = (uint8_t)((blockTop&0xf000)>>8);
         green1 = green1 + (green1>>4);    // copy bits to lower sig
-        red1 = (unsigned char)(blockTop&0xf0);
+        red1 = (uint8_t)(blockTop&0xf0);
         red1 = red1 + (red1>>4);    // copy bits to lower sig
 
         // get base colour for subblock 2
-        blue2 = (unsigned char)((blockTop&0xf0000)>>12);
+        blue2 = (uint8_t)((blockTop&0xf0000)>>12);
         blue2 = blue2 +(blue2>>4);    // copy bits to lower sig
-        green2 = (unsigned char)((blockTop&0xf00)>>4);
+        green2 = (uint8_t)((blockTop&0xf00)>>4);
         green2 = green2 + (green2>>4);    // copy bits to lower sig
-        red2 = (unsigned char)((blockTop&0xf)<<4);
+        red2 = (uint8_t)((blockTop&0xf)<<4);
         red2 = red2 + (red2>>4);    // copy bits to lower sig
     }
     // get the modtables for each subblock
@@ -378,10 +378,10 @@ static void DecompressETC(unsigned char* pDestData, const void* pSrcData)
     }
 }
 
-void DecompressImageETC( unsigned char* rgba, const void* blocks, int width, int height )
+void DecompressImageETC( uint8_t* rgba, const void* blocks, int width, int height )
 {
     // initialise the block input
-    unsigned char const* sourceBlock = reinterpret_cast< unsigned char const* >( blocks );
+    uint8_t const* sourceBlock = reinterpret_cast< uint8_t const* >( blocks );
     int bytesPerBlock = 8;
 
     // loop over blocks
@@ -390,11 +390,11 @@ void DecompressImageETC( unsigned char* rgba, const void* blocks, int width, int
         for( int x = 0; x < width; x += 4 )
         {
             // decompress the block
-            unsigned char targetRgba[4*16];
+            uint8_t targetRgba[4*16];
             DecompressETC( targetRgba, sourceBlock );
 
             // write the decompressed pixels to the correct image locations
-            unsigned char const* sourcePixel = targetRgba;
+            uint8_t const* sourcePixel = targetRgba;
             for( int py = 0; py < 4; ++py )
             {
                 for( int px = 0; px < 4; ++px )
@@ -404,7 +404,7 @@ void DecompressImageETC( unsigned char* rgba, const void* blocks, int width, int
                     int sy = y + py;
                     if( sx < width && sy < height )
                     {
-                        unsigned char* targetPixel = rgba + 4*( width*sy + sx );
+                        uint8_t* targetPixel = rgba + 4*( width*sy + sx );
 
                         // copy the rgba value
                         for( int i = 0; i < 4; ++i )
@@ -440,13 +440,13 @@ void DecompressImageETC( unsigned char* rgba, const void* blocks, int width, int
 typedef struct
 {
     // Uses 64 bits pre block
-    unsigned PackedData[2];
+    uint32_t PackedData[2];
 } AMTC_BLOCK_STRUCT;
 /// \endcond
 
 static void Unpack5554Colour(const AMTC_BLOCK_STRUCT *pBlock, int ABColours[2][4])
 {
-    unsigned RawBits[2];
+    uint32_t RawBits[2];
     int i;
 
     // Extract A and B
@@ -509,7 +509,7 @@ static void Unpack5554Colour(const AMTC_BLOCK_STRUCT *pBlock, int ABColours[2][4
 static void UnpackModulations(const AMTC_BLOCK_STRUCT *pBlock, const int Do2bitMode, int ModulationVals[8][16], int ModulationModes[8][16], int StartX, int StartY)
 {
     int BlockModMode;
-    unsigned ModulationBits;
+    uint32_t ModulationBits;
 
     int x, y;
 
@@ -722,13 +722,13 @@ static void GetModulationValue(int x, int y, const int Do2bitMode, const int Mod
     *Mod = ModVal;
 }
 
-static unsigned TwiddleUV(unsigned YSize, unsigned XSize, unsigned YPos, unsigned XPos)
+static uint32_t TwiddleUV(uint32_t YSize, uint32_t XSize, uint32_t YPos, uint32_t XPos)
 {
-    unsigned Twiddled;
-    unsigned MinDimension;
-    unsigned MaxValue;
-    unsigned SrcBitPos;
-    unsigned DstBitPos;
+    uint32_t Twiddled;
+    uint32_t MinDimension;
+    uint32_t MaxValue;
+    uint32_t SrcBitPos;
+    uint32_t DstBitPos;
     int ShiftCount;
 
     if (YSize < XSize)
@@ -774,7 +774,7 @@ static unsigned TwiddleUV(unsigned YSize, unsigned XSize, unsigned YPos, unsigne
     return Twiddled;
 }
 
-void DecompressImagePVRTC(unsigned char* dest, const void *blocks, int width, int height, ImageFormat format)
+void DecompressImagePVRTC(uint8_t* dest, const void *blocks, int width, int height, TextureFormat format)
 {
     AMTC_BLOCK_STRUCT* pCompressedData = (AMTC_BLOCK_STRUCT*)blocks;
     int AssumeImageTiles = 1;
@@ -795,7 +795,7 @@ void DecompressImagePVRTC(unsigned char* dest, const void *blocks, int width, in
 
     int Mod, DoPT;
 
-    unsigned int uPosition;
+    uint32_t uPosition;
 
     // Local neighbourhood of blocks
     AMTC_BLOCK_STRUCT *pBlocks[2][2];
@@ -911,10 +911,10 @@ void DecompressImagePVRTC(unsigned char* dest, const void *blocks, int width, in
 
             // Store the result in the output image
             uPosition = (x+y*width)<<2;
-            dest[uPosition+0] = (unsigned char)Result[0];
-            dest[uPosition+1] = (unsigned char)Result[1];
-            dest[uPosition+2] = (unsigned char)Result[2];
-            dest[uPosition+3] = (unsigned char)Result[3];
+            dest[uPosition+0] = (uint8_t)Result[0];
+            dest[uPosition+1] = (uint8_t)Result[1];
+            dest[uPosition+2] = (uint8_t)Result[2];
+            dest[uPosition+3] = (uint8_t)Result[3];
         }
     }
 }

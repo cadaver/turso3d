@@ -1,39 +1,55 @@
 # Turso3D
 
-Experimental 3D / game engine technology partially based on the Urho3D codebase. Expected to remain in an immature or "toy" state for the time being.
+Experimental C++ 3D / game engine technology partially based on the Urho3D codebase. Expected to remain in an immature or "toy" state for the time being.
 
-- OpenGL 3.2 (WebGL2 on web build) / SDL3
+- OpenGL 3.3 (WebGL2 on web build) / SDL3
 - Forward+ rendering, currently up to 255 lights in view
-- Threaded work queue to speed up animation and view preparation
+- Hybrid node / component scene model; nodes can contain drawable, physical and logic components, one per category
+- Multithreading to speed up view preparation, as well as running physics, animation and threadable logic updates concurrently with rendering
 - Caching of static shadow maps
-- Hardware occlusion queries that work on the octree hierarchy
+- Software rasterized occlusion that works on both the octree hierarchy and individual drawables
 - SSAO
-- Rudimentary Jolt physics integration
+- Library integrations: Jolt for physics, Dear ImGui for UI and MojoAL for positional audio
+- NinjaSnowWar from Urho3D ported as a C++ example game
 
 ## Building
 
 Execute one of the provided CMake scripts to generate build files in .build subdirectory (will be created). Execute with command line option -DTURSO3D_TRACY=1
 to enable Tracy profiling.
 
-For a web build, have the Emscripten SDK environment prepared before invoking CMake. After building, serve the Turso3DTest.html page from the Bin directory to run.
+For a web build, have the Emscripten SDK environment prepared before invoking CMake. After building, serve the Turso3DTest.html or NinjaSnowWar.html page from the Bin directory to run.
 
-## Test application controls
+## Turso3DTest controls
 
-- WSAD + mouse to move
+- WSAD + mouse to move & look
 - SHIFT move faster
+- Left mouse to spawn boxes in the physics scene
 - F1-F4 switch scene preset (lights, many cubes, animated models, physics)
 - F5 save scene
 - F9 load scene
 - SPACE toggle scene animation
+- TAB toggle debug UI
 - 1 toggle shadow modes
 - 2 toggle SSAO
 - 3 toggle occlusion culling
 - 4 toggle renderer debug draw
 - 5 toggle physics debug draw
-- 6 toggle shadow debug draw
-- F toggle windowed, fullscreen and borderless fullscreen
+- 6 toggle occlusion debug draw
+- F toggle windowed and borderless fullscreen
 - M toggle between 4x MSAA and no MSAA
 - V toggle vsync
+- ESC exit
 
-<a href="https://cadaver.github.io/turso3d/Turso3DTest.html">Web build of the test application for Wasm / WebGL2-capable browsers</a>
+## NinjaSnowWar controls
 
+- WSAD + mouse to move & look
+- Left mouse to attack
+- SPACE jump
+- P pause game
+- K end game
+- V toggle sync
+- F toggle windowed and borderless fullscreen
+- ESC exit
+
+<a href="https://cadaver.github.io/turso3d/Turso3DTest.html">Web test build of Turso3DTest</a>
+<a href="https://cadaver.github.io/turso3d/NinjaSnowWar.html">Web test build of NinjaSnowWar</a>

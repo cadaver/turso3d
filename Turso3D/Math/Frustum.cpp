@@ -11,81 +11,12 @@ inline Vector3 ClipEdgeZ(const Vector3& v0, const Vector3& v1, float clipZ)
     );
 }
 
-void ProjectAndMergeEdge(Vector3 v0, Vector3 v1, Rect& rect, const Matrix4& projection)
-{
-    // Check if both vertices behind near plane
-    if (v0.z < M_EPSILON && v1.z < M_EPSILON)
-        return;
-    
-    // Check if need to clip one of the vertices
-    if (v1.z < M_EPSILON)
-        v1 = ClipEdgeZ(v1, v0, M_EPSILON);
-    else if (v0.z < M_EPSILON)
-        v0 = ClipEdgeZ(v0, v1, M_EPSILON);
-    
-    // Project, perspective divide and merge
-    Vector3 tV0(projection * v0);
-    Vector3 tV1(projection * v1);
-    rect.Merge(Vector2(tV0.x, tV0.y));
-    rect.Merge(Vector2(tV1.x, tV1.y));
-}
-
-// SAT test code inspired by https://github.com/juj/MathGeoLib/
-
-void SATData::Calculate(const Frustum& frustum)
-{
-    // Add box normals (constant)
-    size_t idx = 0;
-    axes[idx++] = Vector3::RIGHT;
-    axes[idx++] = Vector3::UP;
-    axes[idx++] = Vector3::FORWARD;
-
-    // Add frustum normals. Disregard the near plane as it only points the other way from the far plane
-    for (size_t i = 1; i < NUM_FRUSTUM_PLANES; ++i)
-        axes[idx++] = frustum.planes[i].normal;
-
-    // Finally add cross product axes
-    Vector3 frustumEdges[6] = {
-        frustum.vertices[0] - frustum.vertices[2],
-        frustum.vertices[0] - frustum.vertices[1],
-        frustum.vertices[4] - frustum.vertices[0],
-        frustum.vertices[5] - frustum.vertices[1],
-        frustum.vertices[6] - frustum.vertices[2],
-        frustum.vertices[7] - frustum.vertices[3]
-    };
-
-    for (size_t i = 0; i < 3; ++i)
-    {
-        for (size_t j = 0; j < 6; ++j)
-            axes[idx++] = axes[i].CrossProduct(frustumEdges[j]);
-    }
-
-    // Now precalculate the projections of the frustum on each axis
-    for (size_t i = 0; i < NUM_SAT_AXES; ++i)
-        frustumProj[i] = frustum.Projected(axes[i]);
-}
-
 Frustum::Frustum()
 {
     for (size_t i = 0; i < NUM_FRUSTUM_VERTICES; ++i)
         vertices[i] = Vector3::ZERO;
 
     UpdatePlanes();
-}
-
-Frustum::Frustum(const Frustum& frustum)
-{
-    *this = frustum;
-}
-
-Frustum& Frustum::operator = (const Frustum& rhs)
-{
-    for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
-        planes[i] = rhs.planes[i];
-    for (size_t i = 0; i < NUM_FRUSTUM_VERTICES; ++i)
-        vertices[i] = rhs.vertices[i];
-    
-    return *this;
 }
 
 void Frustum::Define(float fov, float aspectRatio, float zoom, float nearZ, float farZ, const Matrix3x4& transform)
@@ -182,22 +113,6 @@ Frustum Frustum::Transformed(const Matrix3x4& transform) const
     
     transformed.UpdatePlanes();
     return transformed;
-}
-
-Rect Frustum::Projected(const Matrix4& projection) const
-{
-    Rect rect;
-    
-    ProjectAndMergeEdge(vertices[0], vertices[4], rect, projection);
-    ProjectAndMergeEdge(vertices[1], vertices[5], rect, projection);
-    ProjectAndMergeEdge(vertices[2], vertices[6], rect, projection);
-    ProjectAndMergeEdge(vertices[3], vertices[7], rect, projection);
-    ProjectAndMergeEdge(vertices[4], vertices[5], rect, projection);
-    ProjectAndMergeEdge(vertices[5], vertices[6], rect, projection);
-    ProjectAndMergeEdge(vertices[6], vertices[7], rect, projection);
-    ProjectAndMergeEdge(vertices[7], vertices[4], rect, projection);
-    
-    return rect;
 }
 
 std::pair<float, float> Frustum::Projected(const Vector3& axis) const

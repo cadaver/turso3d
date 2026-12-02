@@ -1,0 +1,20 @@
+{
+  "passes": {
+    "alpha": {
+      "shader": "Shaders/DiffuseUnlitColor.glsl",
+      "blendMode": "alpha",
+      "depthWrite": "false"
+    }
+  },
+  "textures": {
+    "0": "Smoke.dds"
+  },
+  "uniforms": [
+    {
+      "matDiffColor": "1 1 1 1"
+    },
+    {
+      "matSpecColor": "0 0 0 1"
+    }
+  ]
+}

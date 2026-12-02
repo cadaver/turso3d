@@ -1,0 +1,154 @@
+// For conditions of distribution and use, see copyright notice in License.txt
+
+#pragma once
+
+#include "Batch.h"
+#include "../Math/Frustum.h"
+
+#include <atomic>
+
+class Camera;
+class FrameBuffer;
+class Light;
+class OcclusionBuffer;
+class Pass;
+class Scene;
+class UniformBuffer;
+class VertexBuffer;
+struct CopyDrawableDataTask;
+struct CullLightsTask;
+struct CullOctantsTask;
+struct Geometry;
+struct LightData;
+struct Octant;
+struct ProcessDrawablesTask;
+struct ShadowView;
+struct SortBatchesTask;
+
+static const uint32_t NUM_CLUSTER_X = 16;
+static const uint32_t NUM_CLUSTER_Y = 8;
+static const uint32_t NUM_CLUSTER_Z = 8;
+static const uint32_t MAX_LIGHTS = 255;
+static const uint32_t MAX_LIGHTS_CLUSTER = 16;
+
+static const uint32_t TU_SHADOWCASCADE = 8;
+static const uint32_t TU_SHADOWATLAS = 9;
+static const uint32_t TU_FACESELECTION1 = 10;
+static const uint32_t TU_FACESELECTION2 = 11;
+static const uint32_t TU_LIGHTCLUSTERDATA = 12;
+
+static const uint32_t MAX_DRAWABLE_BATCH_OCTANTS = 16;
+
+/// %Batch of drawables, possibly from several octants, to process in one task.
+struct DrawableBatch
+{
+    DrawableBatch() :
+        numOctants(0),
+        numDrawables(0)
+    {
+    }
+
+    std::pair<Octant*, uint8_t> octants[MAX_DRAWABLE_BATCH_OCTANTS];
+    uint32_t numOctants;
+    uint32_t numDrawables;
+};
+
+/// Forward+ light 3D grid element with bounds and number of lights / light distances collected so far.
+struct ClusterCullData
+{
+    Frustum frustum;
+    BoundingBox bounds;
+    uint32_t numLights;
+    float distances[16];
+};
+
+/// %Scene rendering view. Records draw calls from visible drawables from a camera viewpoint and renders them.
+class View
+{
+    friend struct CopyDrawableDataTask;
+    friend struct CullLightsTask;
+    friend struct CullOctantsTask;
+    friend struct ProcessDrawablesTask;
+    friend struct SortBatchesTask;
+
+public:
+    View();
+    ~View();
+
+    /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer. Updates the scene's octree first.
+    void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr);
+    /// Render shadowcasters. Shadow views that have stayed static from last frame are not re-rendered unnecessarily. Re-bind your main view framebuffer afterward.
+    void RenderShadowMaps(float depthBiasMul = 1.0f, float slopeScaleBiasMul = 1.0f);
+    /// Render both opaque and transparent batches sequentially to the same framebuffer.
+    void Render();
+    /// Clear to fog color and render opaque batches. Must be rendered first before transparencies, as this uploads the light and per-object data.
+    void RenderOpaque();
+    /// Render transparent batches separately.
+    void RenderAlpha();
+
+    Scene* GetScene() const { return scene; }
+    Camera* GetCamera() const { return camera; }
+    /// Whether occlusion was tested during the last Update().
+    bool OcclusionActive() const { return occlusionActive; }
+
+private:
+    void InitTasks();
+    void PrepareOcclusion();
+    bool IsOctantVisible(Octant* octant, uint8_t& planeMask) const;
+    void CullOctants(uint32_t threadIndex, Octant* octant, uint8_t planeMask);
+    void CullOctantsRecursive(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask);
+    void AddDrawables(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask);
+    void FlushDrawableBatch(uint32_t threadIndex, DrawableBatch& batch);
+    void ProcessDrawables(uint32_t threadIndex, const DrawableBatch& batch);
+    void FinalizeLights();
+    void FinalizeBatches();
+    void ResizePerObjectData();
+    bool QueueCullOctantsTask(Octant* octant, uint8_t planeMask);
+    void QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result);
+    void QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance = false);
+    void UpdatePerViewUniforms(Camera* camera, bool isMainView);
+    void UpdatePerObjectBuffers();
+    void UpdateLightBuffers();
+    void BindLightBuffers();
+    void RenderBatches(const std::vector<Batch>& batches);
+    void DefineClusterFrustums();
+    void DefineFaceSelectionTextures();
+
+    Scene* scene;
+    Camera* camera;
+    ShadowMap* shadowMap;
+    OcclusionBuffer* occlusionBuffer;
+    Frustum frustum;
+    Matrix4 projectionMatrix;
+    Matrix3x4 viewMatrix;
+    uint16_t viewMask;
+    Matrix4 lastClusterFrustumProj;
+    bool clusterFrustumsDirty;
+
+    /// Selected occluders sorted by pointer, to skip testing them against their own (possibly lower LOD) geometry
+    std::vector<Drawable*> sortedOccluders;
+    bool occlusionActive;
+
+    std::atomic<size_t> cullTaskIdx;
+    std::atomic<size_t> drawableTaskIdx;
+    uint8_t rootLevel;
+
+    BoundingBox lastCombinedBounds;
+    std::vector<MainBatchResult> batchResults;
+    std::vector<Batch> finalOpaqueBatches;
+    std::vector<Batch> finalAlphaBatches;
+
+    Light* dirLight;
+    std::vector<Light*> lights;
+    std::vector<ShadowView*> shadowViews;
+
+    AutoArrayPtr<LightData> lightData;
+    AutoArrayPtr<ClusterCullData> clusterCullData;
+    AutoArrayPtr<uint8_t> clusterData;
+
+    std::vector<AutoPtr<CullOctantsTask> > cullOctantsTasks;
+    std::vector<AutoPtr<ProcessDrawablesTask> > processDrawablesTasks;
+    std::vector<AutoPtr<CopyDrawableDataTask> > copyDrawableDataTasks;
+    std::vector<AutoPtr<SortBatchesTask> > sortBatchesTasks;
+    std::vector<AutoPtr<CullLightsTask> > cullLightsTasks;
+};

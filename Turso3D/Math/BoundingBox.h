@@ -2,154 +2,95 @@
 
 #pragma once
 
-#include "Rect.h"
 #include "Vector3.h"
 
-#include <string>
+struct Frustum;
+struct Matrix3;
+struct Matrix4;
+struct Matrix3x4;
+struct Polyhedron;
+struct Sphere;
 
-class Polyhedron;
-class Frustum;
-class Matrix3;
-class Matrix4;
-class Matrix3x4;
-class Sphere;
-
-/// Three-dimensional axis-aligned bounding box.
-class BoundingBox
+/// 3-dimensional axis aligned bounding box.
+struct BoundingBox
 {
-public:
-    /// Minimum vector.
     Vector3 min;
-    /// Maximum vector.
     Vector3 max;
-    
-    /// Construct as undefined (negative size.)
+
     BoundingBox() :
         min(Vector3(M_MAX_FLOAT, M_MAX_FLOAT, M_MAX_FLOAT)),
         max(Vector3(-M_MAX_FLOAT, -M_MAX_FLOAT, -M_MAX_FLOAT))
     {
     }
-    
-    /// Copy-construct.
-    BoundingBox(const BoundingBox& box) :
-        min(box.min),
-        max(box.max)
-    {
-    }
-    
-    /// Construct from a rect, with the Z dimension left zero.
-    BoundingBox(const Rect& rect) :
-        min(Vector3(rect.min)),
-        max(Vector3(rect.max))
-    {
-    }
-    
-    /// Construct from minimum and maximum vectors.
+
     BoundingBox(const Vector3& min_, const Vector3& max_) :
         min(min_),
         max(max_)
     {
     }
     
-    /// Construct from minimum and maximum floats (all dimensions same.)
     BoundingBox(float min_, float max_) :
         min(Vector3(min_, min_, min_)),
         max(Vector3(max_, max_, max_))
     {
     }
     
-    /// Construct from an array of vertices.
     BoundingBox(const Vector3* vertices, size_t count)
     {
         Define(vertices, count);
     }
-    
-    /// Construct from a frustum.
-    BoundingBox(const Frustum& frustum)
+
+    explicit BoundingBox(const Frustum& frustum)
     {
         Define(frustum);
     }
-    
-    /// Construct from a polyhedron.
+
     BoundingBox(const Polyhedron& poly)
     {
         Define(poly);
     }
-    
-    /// Construct from a sphere.
-    BoundingBox(const Sphere& sphere)
+
+    explicit BoundingBox(const Sphere& sphere)
     {
         Define(sphere);
     }
     
-    /// Construct by parsing a string.
     BoundingBox(const std::string& str)
     {
         FromString(str.c_str());
     }
     
-    /// Construct by parsing a C string.
     BoundingBox(const char* str)
     {
         FromString(str);
     }
-    
-    /// Assign from another bounding box.
-    BoundingBox& operator = (const BoundingBox& rhs)
-    {
-        min = rhs.min;
-        max = rhs.max;
-        return *this;
-    }
-    
-    /// Assign from a Rect, with the Z dimension left zero.
-    BoundingBox& operator = (const Rect& rhs)
-    {
-        min = Vector3(rhs.min);
-        max = Vector3(rhs.max);
-        return *this;
-    }
-    
-    /// Test for equality with another bounding box without epsilon.
+
     bool operator == (const BoundingBox& rhs) const { return min == rhs.min && max == rhs.max; }
-    /// Test for inequality with another bounding box without epsilon.
     bool operator != (const BoundingBox& rhs) const { return !(*this == rhs); }
-    
-    /// Define from another bounding box.
+
     void Define(const BoundingBox& box)
     {
         min = box.min;
         max = box.max;
     }
-    
-    /// Define from a Rect.
-    void Define(const Rect& rect)
-    {
-        min = Vector3(rect.min);
-        max = Vector3(rect.max);
-    }
-    
-    /// Define from minimum and maximum vectors.
+
     void Define(const Vector3& min_, const Vector3& max_)
     {
         min = min_;
         max = max_;
     }
     
-    /// Define from minimum and maximum floats (all dimensions same.)
     void Define(float min_, float max_)
     {
         min = Vector3(min_, min_, min_);
         max = Vector3(max_, max_, max_);
     }
     
-    /// Define from a point.
     void Define(const Vector3& point)
     {
         min = max = point;
     }
     
-    /// Merge a point.
     void Merge(const Vector3& point)
     {
         // If undefined, set initial dimensions
@@ -172,8 +113,7 @@ public:
         if (point.z > max.z)
             max.z = point.z;
     }
-    
-    /// Merge another bounding box.
+
     void Merge(const BoundingBox& box)
     {
         if (min.x > max.x)
@@ -197,52 +137,38 @@ public:
             max.z = box.max.z;
     }
     
-    /// Set as undefined (negative size) to allow the next merge to set initial size.
-    void Destroy()
+    /// Set to an undefined state, so that the next merge defines the box.
+    void Undefine()
     {
         min = Vector3(M_MAX_FLOAT, M_MAX_FLOAT, M_MAX_FLOAT);
         max = -min;
     }
     
-    /// Define from an array of vertices.
     void Define(const Vector3* vertices, size_t count);
-    /// Define from a frustum.
     void Define(const Frustum& frustum);
-    /// Define from a polyhedron.
     void Define(const Polyhedron& poly);
-    /// Define from a sphere.
     void Define(const Sphere& sphere);
-    /// Merge an array of vertices.
     void Merge(const Vector3* vertices, size_t count);
-    /// Merge a frustum.
     void Merge(const Frustum& frustum);
-    /// Merge a polyhedron.
     void Merge(const Polyhedron& poly);
-    /// Merge a sphere.
     void Merge(const Sphere& sphere);
-    /// Clip with another bounding box.
+    /// Clip to the intersection with another box. The boxes should intersect, otherwise the result is not meaningful.
     void Clip(const BoundingBox& box);
-    /// Transform with a 3x3 matrix.
+    /// Transform and recalculate as an axis-aligned box enclosing the transformed box.
     void Transform(const Matrix3& transform);
-    /// Transform with a 3x4 matrix.
+    /// Transform and recalculate as an axis-aligned box enclosing the transformed box.
     void Transform(const Matrix3x4& transform);
-   /// Parse from a string. Return true on success.
+    /// Parse from 6 space-separated values (min xyz, max xyz). Return true on success.
     bool FromString(const std::string& str) { return FromString(str.c_str()); }
-    /// Parse from a C string. Return true on success.
+    /// Parse from 6 space-separated values (min xyz, max xyz). Return true on success.
     bool FromString(const char* string);
-    
-    /// Return whether has non-negative size.
+
     bool IsDefined() const { return (min.x <= max.x); }
-    /// Return center.
     Vector3 Center() const { return (max + min) * 0.5f; }
-    /// Return size.
     Vector3 Size() const { return max - min; }
-    /// Return half-size.
     Vector3 HalfSize() const { return (max - min) * 0.5f; }
-    /// Test for equality with another bounding box with epsilon.
-    bool Equals(const BoundingBox& box) const { return min.Equals(box.min) && max.Equals(box.max); }
-    
-    /// Test if a point is inside.
+    bool Equals(const BoundingBox& box, float epsilon = M_EPSILON) const { return min.Equals(box.min, epsilon) && max.Equals(box.max, epsilon); }
+
     Intersection IsInside(const Vector3& point) const
     {
         if (point.x < min.x || point.x > max.x || point.y < min.y || point.y > max.y ||
@@ -252,7 +178,6 @@ public:
             return INSIDE;
     }
     
-    /// Test if another bounding box is inside, outside or intersects.
     Intersection IsInside(const BoundingBox& box) const
     {
         if (box.max.x < min.x || box.min.x > max.x || box.max.y < min.y || box.min.y > max.y ||
@@ -265,7 +190,6 @@ public:
             return INSIDE;
     }
     
-    /// Test if another bounding box is (partially) inside or outside.
     Intersection IsInsideFast(const BoundingBox& box) const
     {
         if (box.max.x < min.x || box.min.x > max.x || box.max.y < min.y || box.min.y > max.y ||
@@ -275,12 +199,10 @@ public:
             return INSIDE;
     }
     
-    /// Test if a sphere is inside, outside or intersects.
     Intersection IsInside(const Sphere& sphere) const;
-    /// Test if a sphere is (partially) inside or outside.
     Intersection IsInsideFast(const Sphere& sphere) const;
 
-    /// Return closest distance of a point to the faces of the box, or 0 if inside.
+    /// Return distance from the box to a point, or 0 if the point is inside.
     float Distance(const Vector3 & point) const
     {
         Vector3 closest(
@@ -292,14 +214,10 @@ public:
         return sqrtf((point.x - closest.x) * (point.x - closest.x) + (point.y - closest.y) * (point.y - closest.y) + (point.z - closest.z) * (point.z - closest.z));
     }
     
-    /// Return transformed by a 3x3 matrix.
-    BoundingBox Transformed(const Matrix3 & transform) const;
-    /// Return transformed by a 3x4 matrix.
-    BoundingBox Transformed(const Matrix3x4 & transform) const;
-    /// Return projected by a 4x4 projection matrix.
-    Rect Projected(const Matrix4 & projection) const;
+    BoundingBox Transformed(const Matrix3& transform) const;
+    BoundingBox Transformed(const Matrix3x4& transform) const;
 
-    /// Return projected by an axis to 1D coordinates.
+    /// Return min and max of the box projected onto an axis.
     std::pair<float, float> Projected(const Vector3& axis) const
     {
         Vector3 center = Center();
@@ -311,6 +229,5 @@ public:
         return std::make_pair(centerProj - edgeProj, centerProj + edgeProj);
     }
     
-    /// Return as string.
     std::string ToString() const;
 };

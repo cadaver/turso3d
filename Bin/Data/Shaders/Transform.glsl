@@ -1,3 +1,9 @@
+in vec3 position;
+in vec3 normal;
+in vec2 texCoord;
+in vec2 texCoord1; // Billboard size
+in vec4 tangent;
+
 #if defined(INSTANCED)
 in vec4 texCoord3;
 in vec4 texCoord4;
@@ -23,6 +29,38 @@ uniform mat3x4 worldMatrix;
 mat3x4 GetWorldMatrix()
 {
     return worldMatrix;
+}
+#endif
+
+#ifndef BILLBOARD
+vec3 GetWorldPos()
+{
+    return vec4(position, 1.0) * GetWorldMatrix();
+}
+
+vec3 GetWorldNormal()
+{
+    return normalize(vec4(normal, 0.0) * GetWorldMatrix());
+}
+
+vec3 GetWorldTangent()
+{
+    return normalize(vec4(tangent.xyz, 0.0) * GetWorldMatrix());
+}
+#else
+vec3 GetWorldPos()
+{
+    return vec4(position, 1.0) * GetWorldMatrix() + vec4(texCoord1.x, texCoord1.y, 0.0, 0.0) * cameraWorldMatrix;
+}
+
+vec3 GetWorldNormal()
+{
+    return vec3(-cameraWorldMatrix[0][2], -cameraWorldMatrix[1][2], -cameraWorldMatrix[2][2]);
+}
+
+vec3 GetWorldTangent()
+{
+    return vec3(-cameraWorldMatrix[0][1], -cameraWorldMatrix[1][1], -cameraWorldMatrix[2][1]);
 }
 #endif
 

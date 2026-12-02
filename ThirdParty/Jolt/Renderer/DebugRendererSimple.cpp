@@ -63,9 +63,7 @@ void DebugRendererSimple::DrawGeometry(RMat44Arg inModelMatrix, const AABox &inW
 		switch (inDrawMode)
 		{
 		case EDrawMode::Wireframe:
-			DrawLine(v0, v1, color);
-			DrawLine(v1, v2, color);
-			DrawLine(v2, v0, color);
+			DrawWireTriangle(v0, v1, v2, color);
 			break;
 
 		case EDrawMode::Solid:

@@ -1,28 +1,39 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "Input.h"
+#include "../UI/UI.h"
 
 #include <SDL3/SDL.h>
+#include <map>
+
 #include <tracy/Tracy.hpp>
 
-Input::Input(SDL_Window* window_) :
-    window(window_),
-    mouseMove(IntVector2::ZERO),
-    mouseWheel(IntVector2::ZERO),
-    focus(false),
-    shouldExit(false)
+namespace Input
 {
-    assert(window);
+
+static IntVector2 mouseMove;
+static IntVector2 mouseWheel;
+static std::string textInput;
+static std::map<uint32_t, ButtonState> keyStates;
+static std::map<uint32_t, ButtonState> mouseButtonStates;
+static bool focus = false;
+static bool mouseRelative = false;
+static bool shouldExit = false;
+static SDL_Window* window = nullptr;
+
+void Init(SDL_Window* window_)
+{
+    window = window_;
+    mouseMove = IntVector2::ZERO;
+    mouseWheel = IntVector2::ZERO;
 }
 
-Input::~Input()
-{
-    SDL_SetWindowRelativeMouseMode(window, false);
-}
-
-void Input::Update()
+void Update()
 {
     ZoneScoped;
+
+    if (!window)
+        return;
 
     for (auto it = keyStates.begin(); it != keyStates.end(); ++it)
     {
@@ -44,19 +55,21 @@ void Input::Update()
     textInput.clear();
     shouldExit = false;
 
-    unsigned focusFlags = SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS;
+    uint32_t focusFlags = SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS;
+
     if (focusFlags && !focus)
     {
         focus = true;
-        SDL_SetWindowRelativeMouseMode(window, true);
-        SendEvent(focusGainedEvent);
+        if (mouseRelative)
+            SDL_SetWindowRelativeMouseMode(window, true);
     }
+
     if (!focusFlags && focus)
     {
         focus = false;
         keyStates.clear();
+        mouseButtonStates.clear();
         SDL_SetWindowRelativeMouseMode(window, false);
-        SendEvent(focusLostEvent);
     }
 
     SDL_PumpEvents();
@@ -64,46 +77,33 @@ void Input::Update()
 
     while (SDL_PollEvent(&event))
     {
+        UI::ProcessEvent(event);
+
         switch (event.type)
         {
         case SDL_EVENT_QUIT:
             shouldExit = true;
-            SendEvent(exitRequestEvent);
             break;
 
         case SDL_EVENT_KEY_DOWN:
             if (event.key.repeat == 0)
                 keyStates[event.key.key] = STATE_PRESSED;
-            keyPressEvent.keyCode = event.key.key;
-            keyPressEvent.repeat = event.key.repeat;
-            SendEvent(keyPressEvent);
             break;
 
         case SDL_EVENT_KEY_UP:
             keyStates[event.key.key] = STATE_RELEASED;
-            keyReleaseEvent.keyCode = event.key.key;
-            keyReleaseEvent.repeat = false;
-            SendEvent(keyReleaseEvent);
             break;
 
         case SDL_EVENT_TEXT_INPUT:
-            textInputEvent.text = std::string(&event.text.text[0]);
-            textInput += textInputEvent.text;
-            SendEvent(textInputEvent);
+            textInput += std::string(&event.text.text[0]);
             break;
 
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             mouseButtonStates[event.button.button] = STATE_PRESSED;
-            mousePressEvent.button = event.button.button;
-            mousePressEvent.repeat = false;
-            SendEvent(mousePressEvent);
             break;
 
         case SDL_EVENT_MOUSE_BUTTON_UP:
             mouseButtonStates[event.button.button] = STATE_RELEASED;
-            mouseReleaseEvent.button = event.button.button;
-            mouseReleaseEvent.repeat = false;
-            SendEvent(mouseReleaseEvent);
             break;
 
         case SDL_EVENT_MOUSE_MOTION:
@@ -111,8 +111,6 @@ void Input::Update()
             {
                 mouseMove.x += (int)event.motion.xrel;
                 mouseMove.y += (int)event.motion.yrel;
-                mouseMoveEvent.delta = IntVector2((int)event.motion.xrel, (int)event.motion.yrel);
-                SendEvent(mouseMoveEvent);
             }
             break;
 
@@ -121,22 +119,93 @@ void Input::Update()
             {
                 mouseWheel.x += (int)event.wheel.x;
                 mouseWheel.y += (int)event.wheel.y;
-                mouseWheelEvent.delta = IntVector2((int)event.wheel.x, (int)event.wheel.y);
-                SendEvent(mouseWheelEvent);
             }
             break;
         }
     }
+
+    // Begin UI frame now that input is current, so that UI widgets can be called after Input::Update()
+    UI::NewFrame();
 }
 
-ButtonState Input::KeyState(unsigned keyCode) const
+void SetMouseRelative(bool enable)
+{
+    mouseRelative = enable;
+    if (focus)
+        SDL_SetWindowRelativeMouseMode(window, enable);
+}
+
+ButtonState KeyState(uint32_t keyCode)
 {
     auto it = keyStates.find(keyCode);
     return it != keyStates.end() ? it->second : STATE_UP;
 }
 
-ButtonState Input::MouseButtonState(unsigned num) const
+ButtonState MouseButtonState(uint32_t num)
 {
     auto it = mouseButtonStates.find(num);
     return it != mouseButtonStates.end() ? it->second : STATE_UP;
+}
+
+bool KeyPressed(uint32_t keyCode)
+{
+    return KeyState(keyCode) == STATE_PRESSED;
+}
+
+bool KeyReleased(uint32_t keyCode)
+{
+    return KeyState(keyCode) == STATE_RELEASED;
+}
+
+bool KeyDown(uint32_t keyCode)
+{
+    // Down or pressed this frame
+    return KeyState(keyCode) >= STATE_DOWN;
+}
+
+const std::string& TextInput()
+{
+    return textInput;
+}
+bool MouseButtonPressed(uint32_t button)
+{
+    return MouseButtonState(button) == STATE_PRESSED;
+}
+
+bool MouseButtonReleased(uint32_t button)
+{
+    return MouseButtonState(button) == STATE_RELEASED;
+}
+
+bool MouseButtonDown(uint32_t button)
+{
+    // Down or pressed this frame
+    return MouseButtonState(button) >= STATE_DOWN;
+}
+
+const IntVector2& MouseMove()
+{
+    return mouseMove;
+}
+
+const IntVector2& MouseWheel()
+{
+    return mouseWheel;
+}
+
+bool IsMouseRelative()
+{
+    return mouseRelative;
+}
+
+bool HasFocus()
+{
+    return focus;
+}
+
+bool ShouldExit()
+{
+    return shouldExit;
+}
+
 }

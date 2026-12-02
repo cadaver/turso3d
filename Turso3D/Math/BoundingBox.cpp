@@ -6,11 +6,10 @@
 #include "../IO/StringUtils.h"
 
 #include <utility>
-#include <cstdlib>
 
 void BoundingBox::Define(const Vector3* vertices, size_t count)
 {
-    Destroy();
+    Undefine();
     Merge(vertices, count);
 }
 
@@ -21,7 +20,7 @@ void BoundingBox::Define(const Frustum& frustum)
 
 void BoundingBox::Define(const Polyhedron& poly)
 {
-    Destroy();
+    Undefine();
     Merge(poly);
 }
 
@@ -51,7 +50,7 @@ void BoundingBox::Merge(const Polyhedron& poly)
     {
         const std::vector<Vector3>& face = poly.faces[i];
         if (!face.empty())
-            Merge(&face[0], face.size());
+            Merge(face.data(), face.size());
     }
 }
 
@@ -131,35 +130,6 @@ BoundingBox BoundingBox::Transformed(const Matrix3x4& transform) const
     );
     
     return BoundingBox(newCenter - newEdge, newCenter + newEdge);
-}
-
-Rect BoundingBox::Projected(const Matrix4& projection) const
-{
-    Vector3 projMin = min;
-    Vector3 projMax = max;
-    if (projMin.z < M_EPSILON)
-        projMin.z = M_EPSILON;
-    if (projMax.z < M_EPSILON)
-        projMax.z = M_EPSILON;
-    
-    Vector3 vertices[8];
-    vertices[0] = projMin;
-    vertices[1] = Vector3(projMax.x, projMin.y, projMin.z);
-    vertices[2] = Vector3(projMin.x, projMax.y, projMin.z);
-    vertices[3] = Vector3(projMax.x, projMax.y, projMin.z);
-    vertices[4] = Vector3(projMin.x, projMin.y, projMax.z);
-    vertices[5] = Vector3(projMax.x, projMin.y, projMax.z);
-    vertices[6] = Vector3(projMin.x, projMax.y, projMax.z);
-    vertices[7] = projMax;
-    
-    Rect rect;
-    for (size_t i = 0; i < 8; ++i)
-    {
-        Vector3 projected = projection * vertices[i];
-        rect.Merge(Vector2(projected.x, projected.y));
-    }
-    
-    return rect;
 }
 
 Intersection BoundingBox::IsInside(const Sphere& sphere) const
@@ -252,7 +222,6 @@ Intersection BoundingBox::IsInsideFast(const Sphere& sphere) const
     else
         return INSIDE;
 }
-
 
 std::string BoundingBox::ToString() const
 {

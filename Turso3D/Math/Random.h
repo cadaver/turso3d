@@ -4,11 +4,11 @@
 
 #include "Math.h"
 
-/// Set the random seed. The default seed is 1.
-void SetRandomSeed(unsigned seed);
-/// Return the current random seed.
-unsigned RandomSeed();
-/// Return a random number between 0-32767. Should operate similarly to MSVC rand().
+/// Set random seed, default is 1.
+void SetRandomSeed(uint32_t seed);
+uint32_t RandomSeed();
+
+/// Return a random number between 0-32767. Should operate similarly to MSVC rand(). Uses a global seed, so is not threadsafe.
 int Rand();
 /// Return a standard normal distributed number.
 float RandStandardNormal();

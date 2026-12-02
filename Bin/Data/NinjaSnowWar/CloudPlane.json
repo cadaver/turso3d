@@ -1,0 +1,19 @@
+{
+  "passes": {
+    "opaque": {
+      "shader": "Shaders/DiffuseUnlit.glsl"
+    }
+  },
+  "cullMode": "none",
+  "textures": {
+    "0": "CloudPlane.dds"
+  },
+  "uniforms": [
+    {
+      "matDiffColor": "1 1 1 1"
+    },
+    {
+      "matSpecColor": "0 0 0 1"
+    }
+  ]
+}

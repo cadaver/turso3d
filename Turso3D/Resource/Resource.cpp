@@ -1,18 +1,7 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "../IO/Log.h"
 #include "Resource.h"
-
-bool Resource::BeginLoad(Stream&)
-{
-    return false;
-}
-
-bool Resource::EndLoad()
-{
-    // Resources that do not need access to main-thread critical objects do not need to override this
-    return true;
-}
+#include "../IO/Log.h"
 
 bool Resource::Save(Stream&)
 {
@@ -20,18 +9,7 @@ bool Resource::Save(Stream&)
     return false;
 }
 
-bool Resource::Load(Stream& source)
+void Resource::SetName(const std::string& name_)
 {
-    bool success = BeginLoad(source);
-    if (success)
-        success &= EndLoad();
-
-    return success;
+    name = name_;
 }
-
-void Resource::SetName(const std::string& newName)
-{
-    name = newName;
-    nameHash = StringHash(newName);
-}
-

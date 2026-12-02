@@ -2,7 +2,9 @@
 
 #pragma once
 
-#include "../Scene/SpatialNode.h"
+#include "../Base/RefPtr.h"
+#include "../Math/Quaternion.h"
+#include "../Scene/Component.h"
 
 class Model;
 class PhysicsWorld;
@@ -11,12 +13,14 @@ class RigidBody;
 namespace JPH
 {
     class Body;
+    class BodyInterface;
+    class Constraint;
+    
 }
 
-static const unsigned DEFAULT_COLLISION_LAYER = 1;
-static const unsigned DEFAULT_COLLISION_MASK = M_MAX_UNSIGNED;
+static const uint32_t DEFAULT_COLLISION_LAYER = 1;
+static const uint32_t DEFAULT_COLLISION_MASK = M_MAX_UINT;
 
-/// Collision shape type of a rigid body.
 enum CollisionShapeType
 {
     SHAPE_NONE = 0,
@@ -28,165 +32,210 @@ enum CollisionShapeType
     SHAPE_TRIANGLEMESH
 };
 
-/// Contact between two rigid bodies, reported after a physics world update.
+enum ConstraintType
+{
+    CONSTRAINT_POINT = 0,
+    CONSTRAINT_HINGE,
+    CONSTRAINT_SLIDER,
+    CONSTRAINT_CONE,
+    CONSTRAINT_SWINGTWIST
+};
+
+enum ConstraintMotorMode
+{
+    MOTOR_OFF = 0,
+    MOTOR_VELOCITY,
+    MOTOR_POSITION
+};
+
+/// Constraint between a rigid body and another body, or the static world. Immutable after creation, except for the motor.
+struct PhysicsConstraint
+{
+    ConstraintType type;
+    RigidBody* otherBody; // Null if constrained to the world
+    Vector3 position1; // Anchor position in own body space
+    Vector3 axis1; // Hinge / twist / slide axis in own body space
+    Vector3 normal1; // Perpendicular reference axis in own body space
+    Vector3 position2; // Anchor position in other body space, or world space
+    Vector3 axis2;
+    Vector3 normal2;
+    float minLimit; // Hinge: min angle in [-180, 0]. Slider: min distance <= 0. Cone: min twist angle in [-180, 0]
+    float maxLimit; // Hinge: max angle in [0, 180]. Slider: max distance >= 0. Cone: max twist angle in [0, 180]
+    float coneAngle; // Cone: swing half angle in [0, 180]
+    float friction; // Max friction torque (hinge, cone) or force (slider) when the motor is off
+    ConstraintMotorMode motorMode; // Hinge and slider only
+    float motorTarget; // Velocity (degrees/s or m/s) or position (degrees or m)
+    float motorMaxForce; // Max motor torque (hinge) or force (slider)
+    bool collide; // Whether the constrained bodies collide with each other
+
+    JPH::Constraint* joltConstraint; // Null if not created yet, for example when the other body has no shape
+    uint32_t pendingOtherId; // Other body's node ID in the scene file while scene load is in progress
+};
+
+/// Record of a contact between a rigid body and another.
 struct PhysicsContact
 {
-    /// The other rigid body.
     RigidBody* otherBody;
-    /// World-space contact position.
+    /// Contact position in world space.
     Vector3 position;
-    /// World-space contact normal, pointing from the other body towards this body.
+    /// Contact normal in world space.
     Vector3 normal;
-    /// Whether the bodies were not touching during the previous simulation step.
+    /// Whether the contact began during the last physics update.
     bool isNew;
 };
 
-/// Rigid body scene node. The Jolt body exists when the node is enabled, has a collision shape and is in a scene that contains a physics world. Body properties should only be accessed from the main thread.
-class RigidBody : public SpatialNode
+/// Physics simulation rigid body component.
+class RigidBody : public Component
 {
-    OBJECT(RigidBody);
+    OBJECT(TYPEID_RIGIDBODY, RigidBody);
 
     friend class PhysicsWorld;
+    friend class PhysicsContactListener;
     friend struct ApplyTransformsTask;
 
 public:
-    /// Construct.
     RigidBody();
-    /// Destruct.
     ~RigidBody();
 
-    /// Register attributes and object factory.
-    static void RegisterObject();
+    static void Register();
 
-    /// Set mass of the body. Zero mass (default) makes a non-kinematic body static.
+    /// Set mass. Zero mass makes a non-kinematic body static.
     void SetMass(float mass);
-    /// Disable / enable kinematic mode. Default is false (dynamic). Kinematic bodies are moved by setting the scene node transform.
+    void SetFriction(float friction);
+    void SetRestitution(float restitution);
+    /// Set kinematic mode, where the body follows the scene node's transform and pushes dynamic bodies.
     void SetKinematic(bool enable);
-    /// Set a box collision shape.
-    void SetBoxShape(const Vector3& size);
-    /// Set a capsule collision shape along the Y axis. X is the diameter and Y the total height. Z is unused.
-    void SetCapsuleShape(const Vector3& size);
-    /// Set a cylinder collision shape along the Y axis. X is the diameter and Y the height. Z is unused.
-    void SetCylinderShape(const Vector3& size);
-    /// Set a sphere collision shape.
-    void SetSphereShape(float diameter);
-    /// Set a convex collision shape derived from a Model resource. Default LOD is the coarsest while 0 would be the most detailed.
+    /// Set whether rotation is locked, so that the body does not rotate from collisions. Useful for characters.
+    void SetRotationLocked(bool enable);
+    // Primitive shapes can be offset from the scene node with a position and rotation, which are in the node's local space. Identity offset is fastest.
+    // Shape sizes are scaled by the node's world scale.
+    /// Set a box shape. Size is the full extents.
+    void SetBoxShape(const Vector3& size, const Vector3& position = Vector3::ZERO, const Quaternion& rotation = Quaternion::IDENTITY);
+    /// Set a Y-axis aligned capsule shape. Size X is the diameter and Y the total height including the caps.
+    void SetCapsuleShape(const Vector3& size, const Vector3& position = Vector3::ZERO, const Quaternion& rotation = Quaternion::IDENTITY);
+    /// Set a Y-axis aligned cylinder shape. Size X is the diameter and Y the height.
+    void SetCylinderShape(const Vector3& size, const Vector3& position = Vector3::ZERO, const Quaternion& rotation = Quaternion::IDENTITY);
+    void SetSphereShape(float diameter, const Vector3& position = Vector3::ZERO);
+    /// Set a convex hull shape from a model's CPU-side geometry. The default LOD level selects the lowest detail.
     void SetConvexShape(Model* model, const Vector3& modelScale = Vector3::ONE, int lodLevel = M_MAX_INT);
-    /// Set a triangle mesh collision shape derived from a Model resource. Default LOD is the coarsest while 0 would be the most detailed. Should be used only with static or kinematic bodies. 
+    /// Set a triangle mesh shape from a model's CPU-side geometry. The default LOD level selects the lowest detail. Should only be used for static or kinematic bodies.
     void SetTriangleShape(Model* model, const Vector3& modelScale = Vector3::ONE, int lodLevel = M_MAX_INT);
-    /// Remove the collision shape. This also removes the body from the simulation.
     void RemoveShape();
-    /// Set collision layer bits. Two bodies collide if each one's layer matches the other's mask. Default 1.
-    void SetCollisionLayer(unsigned layer);
-    /// Set collision mask bits. Default all bits set, which collides with all layers.
-    void SetCollisionMask(unsigned mask);
+    /// Set collision layer bits. Two bodies collide if each one's layer intersects the other's mask.
+    void SetCollisionLayer(uint32_t layer);
+    /// Set collision mask bits. Two bodies collide if each one's layer intersects the other's mask.
+    void SetCollisionMask(uint32_t mask);
 
-    /// Forcibly set the body's linear velocity.
+    // Constraint creation functions return the constraint index in this body.
+    /// Position is in this node's local space. Null otherBody constrains to the static world.
+    size_t CreatePointConstraint(RigidBody* otherBody, const Vector3& position, bool collide = false);
+    /// Position and axis are in this node's local space. Null otherBody constrains to the static world. Zero otherAxis calculates it from own axis.
+    size_t CreateHingeConstraint(RigidBody* otherBody, const Vector3& position, const Vector3& axis, const Vector3& otherAxis = Vector3::ZERO, float minAngle = -180.0f, float maxAngle = 180.0f,
+        float maxFriction = 0.0f, bool collide = false);
+    /// Position and slide axis are in this node's local space. Null otherBody constrains to the static world. Zero otherAxis calculates it from own axis.
+    size_t CreateSliderConstraint(RigidBody* otherBody, const Vector3& position, const Vector3& axis, const Vector3& otherAxis = Vector3::ZERO, float minDistance = -M_MAX_FLOAT,
+        float maxDistance = M_MAX_FLOAT, float maxFriction = 0.0f, bool collide = false);
+    /// Position and twist axis are in this node's local space. Cone angle is the swing half angle in degrees. Null otherBody constrains to the static world.
+    size_t CreateConeConstraint(RigidBody* otherBody, const Vector3& position, const Vector3& axis, const Vector3& otherAxis = Vector3::ZERO, float coneAngle = 45.0f, bool collide = false);
+    /// Like a cone constraint, but with twist limits around the axis. Angles are in degrees.
+    size_t CreateSwingTwistConstraint(RigidBody* otherBody, const Vector3& position, const Vector3& axis, const Vector3& otherAxis = Vector3::ZERO, float coneAngle = 45.0f, float minTwistAngle = -30.0f,
+        float maxTwistAngle = 30.0f, float maxFriction = 0.0f, bool collide = false);
+    /// Drive a hinge or slider constraint with a motor. Target is velocity (degrees/s or m/s) or position (degrees or m).
+    void SetConstraintMotor(size_t index, ConstraintMotorMode mode, float target = 0.0f, float maxForce = M_MAX_FLOAT);
+    void RemoveConstraint(size_t index);
+    void RemoveAllConstraints();
+
     void SetLinearVelocity(const Vector3& linearVelocity);
-    /// Forcibly set the body's angular velocity.
+    /// Set angular velocity in radians per second.
     void SetAngularVelocity(const Vector3& angularVelocity);
-    /// Add a force to the body. Forces are cleared after each simulation step.
+    /// Add a force at the center of mass, applied over the next simulation step.
     void AddForce(const Vector3& force);
-    /// Add a force to the body at world-space offset from the body's position. Forces are cleared after each simulation step.
+    /// Add a force at a world space offset from the body position, which also produces torque.
     void AddForce(const Vector3& force, const Vector3& offset);
-    /// Add a torque to the body. Torques are cleared after each simulation step.
     void AddTorque(const Vector3& torque);
-    /// Add an impulse to the body.
     void AddImpulse(const Vector3& impulse);
     /// Wake up the body if it is sleeping.
     void Activate();
+    /// Force current scene node transform to the physics simulation.
+    void ApplyNodeTransform();
+    /// Force current scene node rotation only to the physics simulation.
+    void ApplyNodeRotation();
 
-    /// Return linear velocity.
     Vector3 LinearVelocity() const;
-    /// Return angular velocity.
+    /// Return angular velocity in radians per second.
     Vector3 AngularVelocity() const;
-    /// Return mass.
     float Mass() const { return mass; }
-    /// Return whether is kinematic.
+    float Friction() const { return friction; }
+    float Restitution() const { return restitution; }
     bool IsKinematic() const { return kinematic; }
-    /// Return whether is static (zero mass and not kinematic.)
+    bool IsRotationLocked() const { return rotationLocked; }
     bool IsStatic() const { return !kinematic && mass <= 0.0f; }
-    /// Return whether the body is active (not sleeping) in the simulation.
+    /// Return whether the body is awake in the simulation.
     bool IsActive() const;
-    /// Return collision shape type.
     CollisionShapeType ShapeType() const { return shapeType; }
-    /// Return collision shape size for primitive shapes, or scale for model shapes. For sphere, all components are the diameter.
     const Vector3& ShapeSize() const { return shapeSize; }
-    /// Return collision shape model.
+    const Vector3& ShapePosition() const { return shapePosition; }
+    const Quaternion& ShapeRotation() const { return shapeRotation; }
+    bool HasShapeOffset() const { return shapePosition != Vector3::ZERO || shapeRotation != Quaternion::IDENTITY; }
     Model* ShapeModel() const;
-    /// Return collision layer bits.
-    unsigned CollisionLayer() const { return collisionLayer; }
-    /// Return collision mask bits.
-    unsigned CollisionMask() const { return collisionMask; }
-    /// Return contacts to other rigid bodies from the simulation steps of the last PhysicsWorld::Update() which stepped the simulation. There is one contact per other body.
-    /// Contacts between two inactive (sleeping or static) bodies are not reported by Jolt, so they are retained from the time the bodies were last active.
+    uint32_t CollisionLayer() const { return collisionLayer; }
+    uint32_t CollisionMask() const { return collisionMask; }
+    /// Return contacts that existed during the last physics update.
     const std::vector<PhysicsContact>& Contacts() const { return contacts; }
-    /// Return the physics world.
+    size_t NumConstraints() const { return constraints.size(); }
+    const PhysicsConstraint& Constraint(size_t index) const { return constraints[index]; }
+    const std::vector<PhysicsConstraint>& Constraints() const { return constraints; }
     PhysicsWorld* GetPhysicsWorld() const { return world; }
 
-    /// Apply a new world transform from the physics simulation and dirty possible child node world transforms.
-    void ApplyTransform(const Vector3& newPosition, const Quaternion& newRotation);
-
-protected:
-    /// Assign to a scene. Search for a physics world from the scene root and add self to it.
-    void OnSceneSet(Scene* newScene, Scene* oldScene) override;
-    /// Handle the transform changing from outside the physics simulation. Apply position / rotation to the Jolt body.
-    void OnTransformChanged() override;
-    /// Handle the enabled status changing. When disabled, the body should not take part in the physics simulation.
-    void OnEnabledChanged(bool newEnabled) override;
+    void SetScene(Scene* scene, uint32_t id, uint32_t oldId = 0) override;
+    /// Resolve constraints to other rigid bodies in the scene after scene load.
+    void PostLoad(const ObjectResolver& resolver) override;
 
 private:
-    /// Set the shape parameters and recreate the body.
-    void SetShape(CollisionShapeType type, const Vector3& size, Model* model = nullptr, int lodLevel = M_MAX_INT);
-    /// Create the Jolt body if all requirements are fulfilled. Preserve the given velocities if dynamic.
+    void SetShape(CollisionShapeType type, const Vector3& size, Model* model = nullptr, int lodLevel = M_MAX_INT, const Vector3& position = Vector3::ZERO, const Quaternion& rotation = Quaternion::IDENTITY);
     void CreateBody(const Vector3& linearVelocity = Vector3::ZERO, const Vector3& angularVelocity = Vector3::ZERO);
-    /// Destroy the Jolt body if exists.
     void ReleaseBody();
-    /// Recreate the Jolt body after a property change, preserving the velocities.
     void RecreateBody();
-    /// Apply the scene node transform to the Jolt body. Called by PhysicsWorld.
-    void ApplyNodeTransform();
-    /// Apply collision layer and mask to the Jolt body.
     void ApplyCollisionFilter();
-    /// Set shape attribute. Used in serialization.
+    void InterpolateAndApplyTransform(JPH::BodyInterface& bodyInterface, float t);
+    void ApplyTransform(const Vector3& newPosition, const Quaternion& newRotation); // Apply transform from simulation to scene node
     void SetShapeAttr(const JSONValue& value);
-    /// Return shape attribute. Used in serialization.
     JSONValue ShapeAttr() const;
+    void SetConstraintsAttr(const JSONValue& value);
+    JSONValue ConstraintsAttr() const;
+    size_t AddConstraint(ConstraintType type, RigidBody* otherBody, const Vector3& position, const Vector3& axis, const Vector3& otherAxis, float minLimit, float maxLimit, float coneAngle, float maxFriction, bool collide);
+    void RegisterConstraint(const PhysicsConstraint& constraint);
+    void UnregisterConstraint(const PhysicsConstraint& constraint);
+    void CreateJoltConstraints();
+    void CreateJoltConstraint(PhysicsConstraint& constraint);
+    void ReleaseJoltConstraint(PhysicsConstraint& constraint);
+    void ReleaseJoltConstraintsTo(RigidBody* otherBody);
+    void RemoveConstraintsTo(RigidBody* otherBody);
+    void ApplyMotor(PhysicsConstraint& constraint);
 
-    /// Physics world.
     PhysicsWorld* world;
-    /// Jolt body.
     JPH::Body* body;
-    /// Contacts from the last simulation update.
     std::vector<PhysicsContact> contacts;
-    /// Collision shape model.
-    SharedPtr<Model> shapeModel;
-    /// Collision shape model LOD level, 0 = most detailed.
+    std::vector<PhysicsConstraint> constraints;
+    std::vector<RigidBody*> constraintOwners; // Bodies that have constraints to this body, one entry per constraint
+    std::vector<RigidBody*> noCollideBodies; // Bodies connected with non-colliding constraints, either direction, one entry per constraint
+    RefPtr<Model> shapeModel;
     int shapeModelLod;
-    /// Collision shape size or scale.
     Vector3 shapeSize;
-    /// World scale that was used when creating the Jolt shape.
+    Vector3 shapePosition;
+    Quaternion shapeRotation;
     Vector3 shapeWorldScale;
-    /// Previous physics position for interpolation.
     Vector3 prevPosition;
-    /// Previous physics rotation for interpolation.
     Quaternion prevRotation;
-    /// Mass.
     float mass;
-    /// Collision layer bits.
-    unsigned collisionLayer;
-    /// Collision mask bits.
-    unsigned collisionMask;
-    /// Index in the physics world's list of bodies with contacts, or -1 if not in the list.
+    float friction;
+    float restitution;
+    uint32_t collisionLayer;
+    uint32_t collisionMask;
     int contactListIndex;
-    /// Collision shape type.
     CollisionShapeType shapeType;
-    /// Kinematic flag.
     bool kinematic;
-    /// Queued for transform update flag.
-    bool transformUpdateQueued;
-    /// Queued for kinematic move flag.
     bool kinematicMoveQueued;
-    /// In interpolation list flag.
     bool interpolated;
+    bool rotationLocked;
 };

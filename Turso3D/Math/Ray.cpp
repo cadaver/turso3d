@@ -1,8 +1,6 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "BoundingBox.h"
 #include "Frustum.h"
-#include "Plane.h"
 #include "Ray.h"
 
 Vector3 Ray::ClosestPoint(const Ray& ray) const
@@ -123,7 +121,7 @@ float Ray::HitDistance(const Frustum& frustum, bool solidInside) const
     float minInside = M_MAX_FLOAT;
     bool allInside = true;
     
-    for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
+    for (uint32_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
     {
         const Plane& plane = frustum.planes[i];
         float distance = HitDistance(frustum.planes[i]);
@@ -175,7 +173,7 @@ float Ray::HitDistance(const Sphere& sphere) const
 
 float Ray::HitDistance(const Vector3& v0, const Vector3& v1, const Vector3& v2, Vector3* outNormal) const
 {
-    // Based on Fast, Minimum Storage Ray/Triangle Intersection by Möller & Trumbore
+    // Based on Fast, Minimum Storage Ray/Triangle Intersection by Mï¿½ller & Trumbore
     // http://www.graphics.cornell.edu/pubs/1997/MT97.pdf
     // Calculate edge vectors
     Vector3 edge1(v1 - v0);
@@ -201,7 +199,7 @@ float Ray::HitDistance(const Vector3& v0, const Vector3& v1, const Vector3& v2, 
                     // There is an intersection, so calculate distance & optional normal
                     if (outNormal)
                         *outNormal = edge1.CrossProduct(edge2);
-                    
+
                     return distance;
                 }
             }
@@ -211,10 +209,10 @@ float Ray::HitDistance(const Vector3& v0, const Vector3& v1, const Vector3& v2, 
     return M_MAX_FLOAT;
 }
 
-float Ray::HitDistance(const void* vertexData, size_t vertexSize, size_t vertexStart, size_t vertexCount, Vector3* outNormal) const
+float Ray::HitDistance(const void* vertexData, uint32_t vertexSize, size_t vertexStart, size_t vertexCount, Vector3* outNormal) const
 {
     float nearest = M_MAX_FLOAT;
-    const unsigned char* vertices = ((const unsigned char*)vertexData) + vertexStart * vertexSize;
+    const uint8_t* vertices = ((const uint8_t*)vertexData) + vertexStart * vertexSize;
     size_t index = 0;
     
     while (index + 2 < vertexCount)
@@ -229,17 +227,16 @@ float Ray::HitDistance(const void* vertexData, size_t vertexSize, size_t vertexS
     return nearest;
 }
 
-float Ray::HitDistance(const void* vertexData, size_t vertexSize, const void* indexData, size_t indexSize,
-    size_t indexStart, size_t indexCount, Vector3* outNormal) const
+float Ray::HitDistance(const void* vertexData, uint32_t vertexSize, const void* indexData, size_t indexSize, size_t indexStart, size_t indexCount, Vector3* outNormal) const
 {
     float nearest = M_MAX_FLOAT;
-    const unsigned char* vertices = (const unsigned char*)vertexData;
+    const uint8_t* vertices = (const uint8_t*)vertexData;
     
     // 16-bit indices
-    if (indexSize == sizeof(unsigned short))
+    if (indexSize == sizeof(uint16_t))
     {
-        const unsigned short* indices = ((const unsigned short*)indexData) + indexStart;
-        const unsigned short* indicesEnd = indices + indexCount;
+        const uint16_t* indices = ((const uint16_t*)indexData) + indexStart;
+        const uint16_t* indicesEnd = indices + indexCount;
         
         while (indices < indicesEnd)
         {
@@ -253,8 +250,8 @@ float Ray::HitDistance(const void* vertexData, size_t vertexSize, const void* in
     // 32-bit indices
     else
     {
-        const unsigned* indices = ((const unsigned*)indexData) + indexStart;
-        const unsigned* indicesEnd = indices + indexCount;
+        const uint32_t* indices = ((const uint32_t*)indexData) + indexStart;
+        const uint32_t* indicesEnd = indices + indexCount;
         
         while (indices < indicesEnd)
         {
@@ -269,11 +266,11 @@ float Ray::HitDistance(const void* vertexData, size_t vertexSize, const void* in
     return nearest;
 }
 
-bool Ray::InsideGeometry(const void* vertexData, size_t vertexSize, size_t vertexStart, size_t vertexCount) const
+bool Ray::InsideGeometry(const void* vertexData, uint32_t vertexSize, size_t vertexStart, size_t vertexCount) const
 {
     float currentFrontFace = M_MAX_FLOAT;
     float currentBackFace = M_MAX_FLOAT;
-    const unsigned char* vertices = ((const unsigned char*)vertexData) + vertexStart * vertexSize;
+    const uint8_t* vertices = ((const uint8_t*)vertexData) + vertexStart * vertexSize;
     size_t index = 0;
     
     while (index + 2 < vertexCount)
@@ -301,18 +298,17 @@ bool Ray::InsideGeometry(const void* vertexData, size_t vertexSize, size_t verte
     return false;
 }
 
-bool Ray::InsideGeometry(const void* vertexData, size_t vertexSize, const void* indexData, size_t indexSize,
-    size_t indexStart, size_t indexCount) const
+bool Ray::InsideGeometry(const void* vertexData, uint32_t vertexSize, const void* indexData, size_t indexSize, size_t indexStart, size_t indexCount) const
 {
     float currentFrontFace = M_MAX_FLOAT;
     float currentBackFace = M_MAX_FLOAT;
-    const unsigned char* vertices = (const unsigned char*)vertexData;
+    const uint8_t* vertices = (const uint8_t*)vertexData;
     
     // 16-bit indices
-    if (indexSize == sizeof(unsigned short))
+    if (indexSize == sizeof(uint16_t))
     {
-        const unsigned short* indices = ((const unsigned short*)indexData) + indexStart;
-        const unsigned short* indicesEnd = indices + indexCount;
+        const uint16_t* indices = ((const uint16_t*)indexData) + indexStart;
+        const uint16_t* indicesEnd = indices + indexCount;
         
         while (indices < indicesEnd)
         {
@@ -331,8 +327,8 @@ bool Ray::InsideGeometry(const void* vertexData, size_t vertexSize, const void* 
     // 32-bit indices
     else
     {
-        const unsigned* indices = ((const unsigned*)indexData) + indexStart;
-        const unsigned* indicesEnd = indices + indexCount;
+        const uint32_t* indices = ((const uint32_t*)indexData) + indexStart;
+        const uint32_t* indicesEnd = indices + indexCount;
         
         while (indices < indicesEnd)
         {

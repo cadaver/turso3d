@@ -2,14 +2,14 @@
 
 #include "Random.h"
 
-static unsigned randomSeed = 1;
+static uint32_t randomSeed = 1;
 
-void SetRandomSeed(unsigned seed)
+void SetRandomSeed(uint32_t seed)
 {
     randomSeed = seed;
 }
 
-unsigned RandomSeed()
+uint32_t RandomSeed()
 {
     return randomSeed;
 }

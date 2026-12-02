@@ -1,0 +1,1123 @@
+// For conditions of distribution and use, see copyright notice in License.txt
+
+#include "Camera.h"
+#include "Light.h"
+#include "Material.h"
+#include "View.h"
+#include "../Base/Tasks.h"
+#include "../Base/ThreadUtils.h"
+#include "../Gfx/FrameBuffer.h"
+#include "../Gfx/Gfx.h"
+#include "../Gfx/IndexBuffer.h"
+#include "../Gfx/ShaderProgram.h"
+#include "../Gfx/Texture.h"
+#include "../Gfx/UniformBuffer.h"
+#include "../Gfx/VertexBuffer.h"
+#include "../Render/AnimatedModel.h"
+#include "../Render/BillboardSet.h"
+#include "../Render/LightEnvironment.h"
+#include "../Render/OcclusionBuffer.h"
+#include "../Render/Octree.h"
+#include "../Resource/Image.h"
+#include "../Scene/Node.h"
+
+#include <tracy/Tracy.hpp>
+#include <algorithm>
+
+static const uint32_t MIN_COPYDRAWABLEDATA_TASK_SIZE = 16;
+static const uint32_t MIN_SORTBATCHES_TASK_SIZE = 16;
+// Target drawable count for one drawable processing task. Drawables from several octants are combined, and large octants split
+static const uint32_t DRAWABLES_TASK_SIZE = 256;
+// Octree depth down to which visible subtrees are culled in their own tasks. 2 = up to 8 + 64 tasks
+static const uint32_t CULL_TASK_SPLIT_DEPTH = 2;
+static const uint32_t MAX_CULL_TASKS = 8 + 64;
+static const uint32_t INITIAL_DRAWABLES_TASKS = 64;
+
+/// %Camera, fog and directional light uniforms global to a view.
+struct PerViewUniforms
+{
+    Matrix3x4 viewMatrix;
+    Matrix4 projectionMatrix;
+    Matrix4 viewProjMatrix;
+    Matrix3x4 cameraWorldMatrix;
+    Vector4 depthParameters;
+    Color ambientColor;
+    Color fogColor;
+    Vector4 fogParameters;
+    Vector4 dirLightDirection;
+    Color dirLightColor;
+    Vector4 dirLightShadowSplits;
+    Vector4 dirLightShadowParameters;
+    Matrix4 dirLightShadowMatrices[2];
+};
+
+/// %Task for testing octants for visibility and queuing drawable work.
+struct CullOctantsTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    View* view;
+    Octant* octant;
+    uint8_t planeMask;
+};
+
+/// %Task for visibility testing drawables and collecting their draw calls if visible.
+struct ProcessDrawablesTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    View* view;
+    DrawableBatch batch;
+};
+
+/// %Task for copying per-object data after draw calls have been collected.
+struct CopyDrawableDataTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    const BatchResult* result;
+};
+
+/// %Task for sorting a collection of batches by either distance (back to front) or state + coarse front to back.
+struct SortBatchesTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    std::vector<Batch>* batches;
+    uint32_t instanceWritePos;
+    bool byDistance;
+};
+
+/// %Task for culling lights against the Forward+ 3D grid. Culls one quarter of the XY plane on one Z slice.
+struct CullLightsTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    View* view;
+    uint32_t x;
+    uint32_t y;
+    uint32_t z;
+};
+
+static std::vector<Matrix3x4> instanceMatrixData;
+static std::vector<uint8_t> skinMatrixData;
+static std::vector<BillboardVertex> billboardData;
+
+static bool instanceMatrixDataDirty = false;
+static bool skinMatrixDataDirty = false;
+static bool billboardDataDirty = false;
+static bool perObjectBuffersUploaded = false;
+
+static AutoPtr<VertexBuffer> instanceVertexBuffer;
+static AutoPtr<UniformBuffer> skinMatrixBuffer;
+static AutoPtr<UniformBuffer> perViewUniformBuffer;
+static AutoPtr<UniformBuffer> lightDataBuffer;
+static AutoPtr<Texture> clusterTexture;
+static AutoPtr<Texture> faceSelectionTexture1;
+static AutoPtr<Texture> faceSelectionTexture2;
+
+View::View() :
+    clusterFrustumsDirty(true),
+    occlusionActive(false)
+{
+    clusterCullData = new ClusterCullData[NUM_CLUSTER_X * NUM_CLUSTER_Y * NUM_CLUSTER_Z];
+    clusterData = new uint8_t[MAX_LIGHTS_CLUSTER * NUM_CLUSTER_X * NUM_CLUSTER_Y * NUM_CLUSTER_Z];
+    lightData = new LightData[MAX_LIGHTS + 1];
+    memset(lightData, 0, (MAX_LIGHTS + 1) * sizeof(LightData));
+}
+
+View::~View()
+{
+}
+
+void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_)
+{
+    // Updates need to be started on the main thread, but they will queue threaded work
+    assert(IsMainThread());
+
+    ZoneScoped;
+
+    // One-time init after number of worker threads is known
+    if (!batchResults.size())
+        InitTasks();
+
+    // If any View has already uploaded per-object buffer data to GPU this frame or the previous, reset allocations to not append to them
+    if (perObjectBuffersUploaded)
+    { 
+        BatchResult::ResetPerObjectAllocations();
+        perObjectBuffersUploaded = false;
+    }
+
+    scene = scene_;
+    camera = camera_;
+    shadowMap = shadowMap_ && shadowMap_->IsInitialized() ? shadowMap_ : nullptr;
+    occlusionBuffer = occlusionBuffer_;
+
+    for (auto it = batchResults.begin(); it != batchResults.end(); ++it)
+    {
+        it->Clear();
+        it->shadowMap = shadowMap;
+        it->lastCombinedBounds = lastCombinedBounds;
+    }
+
+    finalOpaqueBatches.clear();
+    finalAlphaBatches.clear();
+    sortedOccluders.clear();
+    occlusionActive = false;
+    lights.clear();
+    shadowViews.clear();
+    dirLight = nullptr;
+
+    if (!scene || !camera)
+        return;
+
+    frustum = camera->WorldFrustum();
+    viewMatrix = camera->ViewMatrix();
+    projectionMatrix = camera->ProjectionMatrix();
+    viewMask = camera->ViewMask();
+
+    if (shadowMap)
+        shadowMap->Reset();
+
+    // If using occlusion, update octree as a background task
+    Octree* octree = scene->GetOctree();
+    octree->Update(occlusionBuffer ? true : false);
+
+    // Rasterize occluders before culling, as both octants and drawables are tested against the occlusion buffer
+    PrepareOcclusion();
+    Tasks::Complete();
+
+    // Drawable processing tasks are acquired from worker threads and can not be allocated during culling.
+    // If last frame ran out (and processed the rest inline), allocate more now
+    size_t drawableTasksNeeded = drawableTaskIdx.load();
+    if (drawableTasksNeeded > processDrawablesTasks.size())
+    {
+        drawableTasksNeeded += drawableTasksNeeded / 4;
+        while (processDrawablesTasks.size() < drawableTasksNeeded)
+            processDrawablesTasks.push_back(new ProcessDrawablesTask());
+    }
+
+    // Start octant culling from the octree root. Visible subtrees near the root are split into further culling tasks,
+    // and visible drawables are combined into batches for processing tasks
+    Octant* root = octree->Root();
+    rootLevel = root->level;
+    cullTaskIdx.store(0);
+    drawableTaskIdx.store(0);
+    uint8_t rootPlaneMask = 0x3f;
+    if (IsOctantVisible(root, rootPlaneMask))
+        QueueCullOctantsTask(root, rootPlaneMask);
+
+    DefineClusterFrustums();
+    Tasks::Complete();
+
+    FinalizeLights();
+    FinalizeBatches();
+    Tasks::Complete();
+}
+
+void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
+{
+    assert(IsMainThread());
+
+    ZoneScoped;
+
+    if (!shadowMap)
+        return;
+
+    UpdatePerObjectBuffers();
+
+    for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
+    {
+        ShadowView* view = *it;
+        if (!view->render)
+            continue;
+
+        // Record drawable count & render framenumber for caching
+        view->lastNumDrawables = (uint32_t)view->drawables.size();
+        view->lastRenderFrame = Gfx::CurrentFrame();
+
+        Light* light = view->light;
+        Gfx::SetFrameBuffer(shadowMap->buffers[light->ShadowTextureIndex()]);
+        Gfx::Clear(false, true, view->viewport);
+        Gfx::SetViewport(view->viewport);
+        Gfx::SetDepthBias(depthBiasMul * light->DepthBias(), slopeScaleBiasMul * light->SlopeScaleBias());
+
+        UpdatePerViewUniforms(&view->shadowCamera, false);
+        RenderBatches(view->batchResult.opaqueBatches);
+    }
+
+    Gfx::SetDepthBias();
+}
+
+void View::Render()
+{
+    RenderOpaque();
+    RenderAlpha();
+}
+
+void View::RenderOpaque()
+{
+    ZoneScoped;
+
+    assert(IsMainThread());
+
+    if (!scene)
+        return;
+
+    Gfx::Clear(true, true, Gfx::Viewport(), scene->GetLightEnvironment()->FogColor());
+    DefineFaceSelectionTextures();
+    UpdatePerObjectBuffers();
+    UpdateLightBuffers();
+    UpdatePerViewUniforms(camera, true);
+    BindLightBuffers();
+    RenderBatches(finalOpaqueBatches);
+}
+
+void View::RenderAlpha()
+{
+    ZoneScoped;
+
+    assert(IsMainThread());
+
+    if (!scene)
+        return;
+
+    UpdatePerViewUniforms(camera, true);
+    BindLightBuffers();
+    RenderBatches(finalAlphaBatches);
+}
+
+void View::InitTasks()
+{
+    batchResults.resize(Tasks::NumThreads());
+
+    // Culling tasks are acquired from worker threads, so preallocate them
+    for (uint32_t i = 0; i < MAX_CULL_TASKS + 1; ++i)
+        cullOctantsTasks.push_back(new CullOctantsTask());
+
+    for (uint32_t i = 0; i < INITIAL_DRAWABLES_TASKS; ++i)
+        processDrawablesTasks.push_back(new ProcessDrawablesTask());
+
+    cullTaskIdx.store(0);
+    drawableTaskIdx.store(0);
+    rootLevel = 0;
+
+    for (uint32_t z = 0; z < NUM_CLUSTER_Z; ++z)
+    {
+        for (uint32_t y = 0; y < NUM_CLUSTER_Y; y += NUM_CLUSTER_Y / 2)
+        {
+            for (uint32_t x = 0; x < NUM_CLUSTER_X; x += NUM_CLUSTER_X / 2)
+            {
+                CullLightsTask* task = new CullLightsTask();
+                task->view = this;
+                task->x = x;
+                task->y = y;
+                task->z = z;
+                cullLightsTasks.push_back(task);
+            }
+        }
+    }
+}
+
+void View::PrepareOcclusion()
+{
+    if (!occlusionBuffer || !occlusionBuffer->TriangleBudget())
+        return;
+
+    const std::set<Drawable*>& occluders = scene->GetOctree()->Occluders();
+    if (occluders.empty())
+        return;
+
+    occlusionBuffer->SetView(camera);
+
+    if (!occlusionBuffer->SelectOccluders(occluders, camera, frustum, viewMask, M_MAX_UINT))
+        return;
+
+    occlusionBuffer->Rasterize();
+
+    sortedOccluders = occlusionBuffer->SelectedOccluders();
+    std::sort(sortedOccluders.begin(), sortedOccluders.end());
+    occlusionActive = true;
+}
+
+bool View::IsOctantVisible(Octant* octant, uint8_t& planeMask) const
+{
+    if (planeMask)
+    {
+        planeMask = frustum.IsInsideMasked(octant->contentBounds, planeMask);
+        // Terminate if octant completely outside frustum
+        if (planeMask == 0xff)
+            return false;
+    }
+
+    // An occluded octant skips its whole subtree. Bounds containing the camera are always visible.
+    if (occlusionActive && !occlusionBuffer->IsVisible(octant->contentBounds))
+        return false;
+
+    return true;
+}
+
+void View::CullOctants(uint32_t threadIndex, Octant* octant, uint8_t planeMask)
+{
+    DrawableBatch batch;
+    CullOctantsRecursive(threadIndex, batch, octant, planeMask);
+
+    // Process the remainder, which is less than a full task, inline
+    if (batch.numOctants)
+        ProcessDrawables(threadIndex, batch);
+}
+
+void View::CullOctantsRecursive(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask)
+{
+    // The octant has already been tested visible
+    if (octant->drawables.size())
+        AddDrawables(threadIndex, batch, octant, planeMask);
+
+    if (!octant->numChildren)
+        return;
+
+    // Near the root, cull visible child subtrees in their own tasks
+    bool splitTasks = (uint32_t)(rootLevel - octant->level) < CULL_TASK_SPLIT_DEPTH;
+
+    for (uint32_t i = 0; i < NUM_OCTANTS; ++i)
+    {
+        Octant* child = octant->children[i];
+        if (!child)
+            continue;
+
+        uint8_t childPlaneMask = planeMask;
+        if (!IsOctantVisible(child, childPlaneMask))
+            continue;
+
+        // Leaf octants are not worth a culling task of their own
+        if (splitTasks && child->numChildren && QueueCullOctantsTask(child, childPlaneMask))
+            continue;
+
+        CullOctantsRecursive(threadIndex, batch, child, childPlaneMask);
+    }
+}
+
+void View::AddDrawables(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask)
+{
+    uint32_t numDrawables = (uint32_t)octant->drawables.size();
+
+    std::pair<Octant*, uint8_t>& oct = batch.octants[batch.numOctants++];
+    oct.first = octant;
+    oct.second = planeMask;
+    batch.numDrawables += numDrawables;
+
+    if (batch.numDrawables >= DRAWABLES_TASK_SIZE || batch.numOctants >= MAX_DRAWABLE_BATCH_OCTANTS)
+        FlushDrawableBatch(threadIndex, batch);
+}
+
+void View::FlushDrawableBatch(uint32_t threadIndex, DrawableBatch& batch)
+{
+    // Always increment the index so that the needed amount of tasks is known for the next frame
+    size_t taskIdx = drawableTaskIdx.fetch_add(1);
+    if (taskIdx < processDrawablesTasks.size())
+    {
+        ProcessDrawablesTask* task = processDrawablesTasks[taskIdx];
+        task->view = this;
+        task->batch.numOctants = batch.numOctants;
+        task->batch.numDrawables = batch.numDrawables;
+        for (uint32_t i = 0; i < batch.numOctants; ++i)
+            task->batch.octants[i] = batch.octants[i];
+        Tasks::Queue(task);
+    }
+    else
+        ProcessDrawables(threadIndex, batch);
+
+    batch.numOctants = 0;
+    batch.numDrawables = 0;
+}
+
+void View::ProcessDrawables(uint32_t threadIndex, const DrawableBatch& batch)
+{
+    MainBatchResult& result = batchResults[threadIndex];
+
+    for (uint32_t i = 0; i < batch.numOctants; ++i)
+    {
+        const std::pair<Octant*, uint8_t>& octant = batch.octants[i];
+        const uint32_t* drawableIds = octant.first->drawables.data();
+        uint32_t numDrawables = (uint32_t)octant.first->drawables.size();
+        uint8_t planeMask = octant.second;
+
+        for (uint32_t j = 0; j < numDrawables; ++j)
+        {
+            uint32_t id = drawableIds[j];
+            const BoundingBox& drawableBounds = scene->worldBounds[id];
+            if (planeMask && !frustum.IsInsideMaskedFast(drawableBounds, planeMask))
+                continue;
+            Drawable* drawable = static_cast<Drawable*>(scene->drawables[id].Get());
+            if (!(drawable->ViewLayer() & viewMask))
+                continue;
+            // Finally test occlusion
+            if (occlusionActive && !occlusionBuffer->IsVisible(drawableBounds))
+                continue;
+
+            drawable->PrepareRender(threadIndex, result, camera);
+        }
+    }
+}
+
+void View::FinalizeLights()
+{
+    ZoneScoped;
+
+    for (size_t i = 0; i < batchResults.size(); ++i)
+    {
+        MainBatchResult& result = batchResults[i];
+
+        for (auto it = result.lights.begin(); it != result.lights.end(); ++it)
+        {
+            Light* light = *it;
+            if (light->GetLightType() == LIGHT_DIRECTIONAL)
+            {
+                if (!dirLight || light->GetColor().Average() > dirLight->GetColor().Average())
+                    dirLight = light;
+            }
+            else
+                lights.push_back(light);
+        }
+    }
+
+    // Sort localized lights by increasing distance
+    std::sort(lights.begin(), lights.end(), [](Light* lhs, Light* rhs) { return lhs->Distance() < rhs->Distance(); });
+
+    // Clamp to maximum supported
+    if (lights.size() > MAX_LIGHTS)
+        lights.resize(MAX_LIGHTS);
+
+    // Clear per-cluster light data from previous frame, update cluster frustums and bounding boxes if camera changed, then queue light culling tasks
+    memset(clusterData, 0, MAX_LIGHTS_CLUSTER * NUM_CLUSTER_X * NUM_CLUSTER_Y * NUM_CLUSTER_Z);
+    if (lights.size())
+        Tasks::Queue(cullLightsTasks.size(), reinterpret_cast<Task**>(cullLightsTasks.data()));
+
+    // Allocate shadow maps and finalize light data; data indexing starts at 1 as 0 is "no light"
+    // Also store shadow views for per-object data copying and rendering
+    // Note: views must be processed regardless of whether shadow rendering happens, to ensure no per-object data copies (skin matrices) are missed
+    if (dirLight)
+    {
+        dirLight->FinalizeShadowViews();
+        std::vector<ShadowView>& views = dirLight->ShadowViews();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            shadowViews.push_back(&*it);
+    }
+
+    for (size_t i = 0; i < lights.size(); ++i)
+    {
+        Light* light = lights[i];
+        light->FinalizeShadowViews();
+        light->FillData(lightData[i + 1]);
+        std::vector<ShadowView>& views = light->ShadowViews();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            shadowViews.push_back(&*it);
+    }
+}
+
+void View::FinalizeBatches()
+{
+    ZoneScoped;
+
+    uint32_t alphaInstanceMatrices = 0;
+    uint32_t alphaInstanceWritePos = 0;
+
+    // Combine bounds and alpha instance size from all per-thread results
+    lastCombinedBounds.Undefine();
+    for (size_t i = 0; i < batchResults.size(); ++i)
+    {
+        MainBatchResult& result = batchResults[i];
+        alphaInstanceMatrices += result.alphaInstanceDataSize;
+        lastCombinedBounds.Merge(result.combinedBounds);
+    }
+
+    // Convert shadow map batch groups to instanced batches
+    for (size_t i = 0; i < shadowViews.size(); ++i)
+        shadowViews[i]->batchResult.CreateGroupBatches();
+
+    // Convert main view batch groups to instanced batches
+    MainBatchResult::CreateCombinedGroupBatches(finalOpaqueBatches, batchResults);
+
+    // Reserve space for static alpha batches converted to instances
+    alphaInstanceWritePos = BatchResult::AllocateInstanceMatrices(alphaInstanceMatrices);
+
+    // Resize CPU buffers, setup tasks for copying data into place
+    ResizePerObjectData();
+
+    size_t copyDrawableDataTaskIdx = 0;
+    size_t sortBatchesTaskIdx = 0;
+
+    for (size_t i = 0; i < shadowViews.size(); ++i)
+    {
+        BatchResult& batchResult = shadowViews[i]->batchResult;
+        QueueCopyDrawableDataTask(copyDrawableDataTaskIdx, batchResult);
+        QueueSortBatchesTask(sortBatchesTaskIdx, batchResult.opaqueBatches, M_MAX_UINT); // No instances to copy during sort
+    }
+
+    for (size_t i = 0; i < batchResults.size(); ++i)
+        QueueCopyDrawableDataTask(copyDrawableDataTaskIdx, batchResults[i]);
+
+    // Join non-grouped main view opaque & alpha batches into the final batch queues
+    for (size_t i = 0; i < batchResults.size(); ++i)
+        finalOpaqueBatches.insert(finalOpaqueBatches.end(), batchResults[i].opaqueBatches.begin(), batchResults[i].opaqueBatches.end());
+    
+    for (size_t i = 0; i < batchResults.size(); ++i)
+        finalAlphaBatches.insert(finalAlphaBatches.end(), batchResults[i].alphaBatches.begin(), batchResults[i].alphaBatches.end());
+
+    QueueSortBatchesTask(sortBatchesTaskIdx, finalOpaqueBatches, M_MAX_UINT, false);
+    QueueSortBatchesTask(sortBatchesTaskIdx, finalAlphaBatches, alphaInstanceWritePos, true);
+}
+
+void View::ResizePerObjectData()
+{
+    ZoneScoped;
+
+    instanceMatrixData.resize(BatchResult::InstanceMatrixCount());
+    // Extra room in the skin matrix buffer to ensure WebGL2 does not fail draw call validation for the last model due to unbound range
+    skinMatrixData.resize(BatchResult::SkinMatrixDataSize() + MAX_BONES * sizeof(Matrix3x4));
+    billboardData.resize(BatchResult::BillboardCount());
+
+    // Assume the CPU buffers will be copied into
+    instanceMatrixDataDirty = instanceMatrixData.size() > 0;
+    skinMatrixDataDirty = skinMatrixData.size() > 0;
+    billboardDataDirty = billboardData.size() > 0;
+}
+
+bool View::QueueCullOctantsTask(Octant* octant, uint8_t planeMask)
+{
+    // Tasks are preallocated. If ran out, the caller should cull inline
+    size_t taskIdx = cullTaskIdx.fetch_add(1);
+    if (taskIdx >= cullOctantsTasks.size())
+        return false;
+
+    CullOctantsTask* task = cullOctantsTasks[taskIdx];
+    task->view = this;
+    task->octant = octant;
+    task->planeMask = planeMask;
+    Tasks::Queue(task);
+    return true;
+}
+
+void View::QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result)
+{
+    if (result.groupMatrixSources.empty() && result.skinMatrixSources.empty() && result.billboardSources.empty())
+        return;
+
+    CopyDrawableDataTask* task = GetFreeTask(copyDrawableDataTasks, taskIdx++);
+    task->result = &result;
+
+    // If not much data to copy, execute directly here
+    if ((result.totalGroupMatrices + result.skinMatrixSources.size() + result.billboardSources.size()) < MIN_COPYDRAWABLEDATA_TASK_SIZE)
+        task->Run(Tasks::ThreadIndex());
+    else
+    {
+        Tasks::Queue(task);
+        ++taskIdx;
+    }
+}
+
+void View::QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance)
+{
+    if (batches.empty())
+        return;
+
+    SortBatchesTask* task = GetFreeTask(sortBatchesTasks, taskIdx++);
+    task->batches = &batches;
+    task->instanceWritePos = instanceWritePos;
+    task->byDistance = byDistance;
+
+    // If not many batches to sort, execute directly here
+    if (task->batches->size() < MIN_SORTBATCHES_TASK_SIZE)
+        task->Run(Tasks::ThreadIndex());
+    else
+    {
+        Tasks::Queue(task);
+        ++taskIdx;
+    }
+}
+
+void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
+{
+    if (!perViewUniformBuffer)
+    {
+        perViewUniformBuffer = UniformBuffer::Allocate();
+        perViewUniformBuffer->Define(USAGE_DEFAULT, sizeof(PerViewUniforms));
+    }
+
+    PerViewUniforms perViewData;
+
+    float nearClip = camera_->NearClip();
+    float farClip = camera_->FarClip();
+    perViewData.projectionMatrix = camera_->ProjectionMatrix();
+    perViewData.viewMatrix = camera_->ViewMatrix();
+    perViewData.viewProjMatrix = perViewData.projectionMatrix * perViewData.viewMatrix;
+    perViewData.cameraWorldMatrix = camera_->WorldTransform();
+    perViewData.depthParameters = Vector4(nearClip, farClip, camera_->IsOrthographic() ? 0.5f : 0.0f, camera_->IsOrthographic() ? 0.5f : 1.0f / farClip);
+
+    size_t dataSize = sizeof(PerViewUniforms);
+
+    // Set global lighting settings if is the main view
+    if (isMainView)
+    {
+        LightEnvironment* environment = scene->GetLightEnvironment();
+        perViewData.ambientColor = environment->AmbientColor();
+        perViewData.fogColor = environment->FogColor();
+        float fogStart = environment->FogStart();
+        float fogEnd = environment->FogEnd();
+        float fogRange = Max(fogEnd - fogStart, M_EPSILON);
+        perViewData.fogParameters = Vector4(fogEnd / farClip, farClip / fogRange, 0.0f, 0.0f);
+    }
+
+    if (!dirLight || !isMainView)
+    {
+        perViewData.dirLightDirection = Vector4::ZERO;
+        perViewData.dirLightColor = Color::BLACK;
+        perViewData.dirLightShadowParameters = Vector4::ONE;
+        dataSize -= 2 * sizeof(Matrix4); // Leave out shadow matrices
+    }
+    else
+    {
+        perViewData.dirLightDirection = Vector4(-dirLight->WorldDirection(), 0.0f);
+        perViewData.dirLightColor = dirLight->GetColor();
+
+        if (dirLight->ShadowViews().size())
+        {
+            Vector2 cascadeSplits = dirLight->ShadowCascadeSplits();
+            float firstSplit = cascadeSplits.x / farClip;
+            float secondSplit = cascadeSplits.y / farClip;
+
+            perViewData.dirLightShadowSplits = Vector4(firstSplit, secondSplit, dirLight->ShadowFadeStart() * secondSplit, 1.0f / (secondSplit - dirLight->ShadowFadeStart() * secondSplit));
+            perViewData.dirLightShadowParameters = dirLight->ShadowParameters();
+            perViewData.dirLightShadowMatrices[0] = dirLight->ShadowViews()[0].shadowMatrix;
+            perViewData.dirLightShadowMatrices[1] = dirLight->ShadowViews()[1].shadowMatrix;
+        }
+        else
+        {
+            perViewData.dirLightShadowParameters = Vector4::ONE;
+            dataSize -= 2 * sizeof(Matrix4); // Leave out shadow matrices
+        }
+    }
+
+    perViewUniformBuffer->SetData(0, dataSize, &perViewData);
+    // Bind here, as shadow map rendering happens before main view rendering and must not rely on a binding left over from the previous frame
+    Gfx::SetUniformBuffer(UB_PERVIEWDATA, perViewUniformBuffer);
+}
+
+void View::UpdatePerObjectBuffers()
+{
+    ZoneScoped;
+
+    if (instanceMatrixDataDirty)
+    {
+        if (!instanceVertexBuffer)
+            instanceVertexBuffer = VertexBuffer::Allocate();
+
+        size_t numMatrices = instanceMatrixData.size();
+
+        if (instanceVertexBuffer->NumVertices() < numMatrices)
+        {
+            std::vector<VertexElement> instanceVertexElements {
+                VertexElement(ELEM_VECTOR4, SEM_TEXCOORD, 3),
+                VertexElement(ELEM_VECTOR4, SEM_TEXCOORD, 4),
+                VertexElement(ELEM_VECTOR4, SEM_TEXCOORD, 5)
+            };
+            instanceVertexBuffer->Define(USAGE_DYNAMIC, numMatrices, instanceVertexElements, instanceMatrixData.data());
+        }
+        else if (numMatrices)
+            instanceVertexBuffer->SetData(0, numMatrices, instanceMatrixData.data(), true);
+
+        instanceMatrixDataDirty = false;
+    }
+
+    if (skinMatrixDataDirty)
+    {
+        if (!skinMatrixBuffer)
+            skinMatrixBuffer = UniformBuffer::Allocate();
+
+        if (skinMatrixBuffer->Size() < skinMatrixData.size())
+            skinMatrixBuffer->Define(USAGE_DYNAMIC, skinMatrixData.size(), skinMatrixData.data());
+        else if (skinMatrixData.size())
+            skinMatrixBuffer->SetData(0, skinMatrixData.size(), skinMatrixData.data(), true);
+
+        skinMatrixDataDirty = false;
+    }
+
+    if (billboardDataDirty)
+    {
+        VertexBuffer* billboardVertexBuffer = BillboardSet::GetVertexBuffer();
+        IndexBuffer* billboardIndexBuffer = BillboardSet::GetIndexBuffer();
+
+        // Resize both vertex and index buffers to required data size
+        size_t numVertices = billboardData.size();
+        size_t numBillboards = numVertices / 4;
+        size_t numIndices = numBillboards * 6;
+
+        if (billboardVertexBuffer->NumVertices() < numVertices)
+        {
+            std::vector<VertexElement> elements {
+                VertexElement(ELEM_VECTOR3, SEM_POSITION),
+                VertexElement(ELEM_UBYTE4, SEM_COLOR),
+                VertexElement(ELEM_VECTOR2, SEM_TEXCOORD, 0),
+                VertexElement(ELEM_VECTOR2, SEM_TEXCOORD, 1),
+            };
+            billboardVertexBuffer->Define(USAGE_DYNAMIC, numVertices, elements, billboardData.data());
+        }
+        else if (numVertices)
+            billboardVertexBuffer->SetData(0, numVertices, billboardData.data());
+
+        if (billboardIndexBuffer->NumIndices() < numIndices)
+        {
+            static std::vector<uint8_t> indexData;
+            static size_t lastBillboards = 0;
+
+            if (numVertices < 0x10000)
+            {
+                indexData.resize(numIndices * sizeof(uint16_t));
+
+                uint16_t* dest = (uint16_t*)(indexData.data());
+                for (size_t i = lastBillboards; i < numBillboards; ++i)
+                {
+                    uint16_t base = (uint16_t)(i * 4);
+                    uint16_t* bbDest = &dest[i * 6];
+                    bbDest[0] = base; bbDest[1] = base + 1; bbDest[2] = base + 2;
+                    bbDest[3] = base; bbDest[4] = base + 2; bbDest[5] = base + 3;
+                }
+            }
+            else
+            {
+                indexData.resize(numIndices * sizeof(uint32_t));
+                // Start filling over if the buffer was previously 16-bit
+                if (billboardIndexBuffer->IndexSize() != sizeof(uint32_t))
+                    lastBillboards = 0;
+
+                uint32_t* dest = (uint32_t*)(indexData.data());
+                for (size_t i = lastBillboards; i < numBillboards; ++i)
+                {
+                    uint32_t base = (uint32_t)(i * 4);
+                    uint32_t* bbDest = &dest[i * 6];
+                    bbDest[0] = base; bbDest[1] = base + 1; bbDest[2] = base + 2;
+                    bbDest[3] = base; bbDest[4] = base + 2; bbDest[5] = base + 3;
+                }
+            }
+
+            billboardIndexBuffer->Define(USAGE_DEFAULT, numIndices, numVertices < 0x10000 ? sizeof(uint16_t) : sizeof(uint32_t), indexData.data());
+        }
+
+        billboardDataDirty = false;
+    }
+
+    perObjectBuffersUploaded = true;
+}
+
+void View::UpdateLightBuffers()
+{
+    ZoneScoped;
+
+    if (!lightDataBuffer)
+    {
+        lightDataBuffer = UniformBuffer::Allocate();
+        lightDataBuffer->Define(USAGE_DYNAMIC, (MAX_LIGHTS + 1) * sizeof(LightData));
+    }
+
+    lightDataBuffer->SetData(0, (MAX_LIGHTS + 1) * sizeof(LightData), lightData, true);
+
+    if (!clusterTexture)
+    {
+        clusterTexture = Texture::Allocate();
+        clusterTexture->Define(TEX_3D, IntVector3(NUM_CLUSTER_X * MAX_LIGHTS_CLUSTER, NUM_CLUSTER_Y, NUM_CLUSTER_Z), FMT_R8U, 1);
+        clusterTexture->DefineSampler(FILTER_POINT, ADDRESS_CLAMP);
+    }
+
+    ImageLevel clusterLevel(IntVector3(NUM_CLUSTER_X * MAX_LIGHTS_CLUSTER, NUM_CLUSTER_Y, NUM_CLUSTER_Z), FMT_R8U, clusterData);
+    clusterTexture->SetData(0, IntBox(0, 0, 0, NUM_CLUSTER_X * MAX_LIGHTS_CLUSTER, NUM_CLUSTER_Y, NUM_CLUSTER_Z), clusterLevel);
+}
+
+void View::BindLightBuffers()
+{
+    Gfx::SetUniformBuffer(UB_LIGHTDATA, lightDataBuffer);
+    clusterTexture->Bind(TU_LIGHTCLUSTERDATA);
+    if (shadowMap)
+    {
+        shadowMap->textures[0]->Bind(TU_SHADOWCASCADE);
+        shadowMap->textures[1]->Bind(TU_SHADOWATLAS);
+        faceSelectionTexture1->Bind(TU_FACESELECTION1);
+        faceSelectionTexture2->Bind(TU_FACESELECTION2);
+    }
+}
+
+void View::RenderBatches(const std::vector<Batch>& batches)
+{
+    ZoneScoped;
+
+    Pass* lastPass = nullptr;
+    Material* lastMaterial = nullptr;
+    uint32_t lastSkinMatrixStart = M_MAX_UINT;
+
+    for (auto it = batches.begin(); it != batches.end();)
+    {
+        Pass* pass = it->pass;
+        Geometry* geometry = it->geometry;
+        bool instanced = it->programBits == SP_INSTANCED;
+
+        ShaderProgram* program = pass->GetShaderProgram(it->programBits);
+        if (!program || !program->Bind())
+        {
+            it += (instanced && it->skipInstances) ? it->instanceCount : 1;
+            continue;
+        }
+
+        Material* material = pass->Parent();
+        if (pass != lastPass)
+        {
+            if (material != lastMaterial)
+            {
+                material->Bind();
+                lastMaterial = material;
+            }
+
+            pass->Bind();
+            lastPass = pass;
+        }
+
+        if (it->programBits < SP_SKINNED)
+            Gfx::SetUniform(program, U_WORLDMATRIX, *it->transform);
+        else if (it->programBits == SP_SKINNED && it->skinMatrixStart != lastSkinMatrixStart)
+        {
+            // WebGL2 requires all matrices for the skinning shader to be bound, otherwise no skinned models will render
+            if (it->skinMatrixSize)
+                Gfx::SetUniformBuffer(UB_OBJECTDATA, skinMatrixBuffer, it->skinMatrixStart, MAX_BONES * sizeof(Matrix3x4));
+            lastSkinMatrixStart = it->skinMatrixStart;
+        }
+
+        VertexBuffer* vb = geometry->vertexBuffer;
+        vb->Bind(program->Attributes());
+
+        IndexBuffer* ib = geometry->indexBuffer;
+        if (ib)
+        {
+            ib->Bind();
+
+            if (instanced)
+                Gfx::DrawIndexedInstanced(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount, instanceVertexBuffer, it->instanceStart, it->instanceCount);
+            else
+                Gfx::DrawIndexed(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount);
+        }
+        else
+        {
+            if (instanced)
+                Gfx::DrawInstanced(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount, instanceVertexBuffer, it->instanceStart, it->instanceCount);
+            else
+                Gfx::Draw(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount);
+        }
+
+        it += (instanced && it->skipInstances) ? it->instanceCount : 1;
+    }
+}
+
+void View::DefineFaceSelectionTextures()
+{
+    // Face selection textures do not depend on shadow map size. No-op if already defined
+    if (faceSelectionTexture1 && faceSelectionTexture2)
+        return;
+
+    faceSelectionTexture1 = Texture::Allocate();
+    faceSelectionTexture2 = Texture::Allocate();
+
+    static const float faceSelectionData1[] =
+    {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f
+    };
+
+    static const float faceSelectionData2[] =
+    {
+        -0.5f, -0.5f, 0.5f, 0.5f,
+        0.5f, -0.5f, 0.5f, 1.5f,
+        -0.5f, -0.5f, 1.5f, 0.5f,
+        -0.5f, 0.5f, 1.5f, 1.5f,
+        0.5f, -0.5f, 2.5f, 0.5f,
+        -0.5f, -0.5f, 2.5f, 1.5f
+    };
+
+    std::vector<ImageLevel> faces1;
+    std::vector<ImageLevel> faces2;
+
+    for (uint32_t i = 0; i < MAX_CUBE_FACES; ++i)
+    {
+        faces1.push_back(ImageLevel(IntVector2(1, 1), FMT_RGBA32F, &faceSelectionData1[4 * i]));
+        faces2.push_back(ImageLevel(IntVector2(1, 1), FMT_RGBA32F, &faceSelectionData2[4 * i]));
+    }
+
+    faceSelectionTexture1->Define(TEX_CUBE, IntVector3(1, 1, MAX_CUBE_FACES), FMT_RGBA32F, 1, 1, &faces1[0]);
+    faceSelectionTexture1->DefineSampler(FILTER_POINT, ADDRESS_CLAMP);
+
+    faceSelectionTexture2->Define(TEX_CUBE, IntVector3(1, 1, MAX_CUBE_FACES), FMT_RGBA32F, 1, 1, &faces2[0]);
+    faceSelectionTexture2->DefineSampler(FILTER_POINT, ADDRESS_CLAMP);
+}
+
+void View::DefineClusterFrustums()
+{
+    Matrix4 cameraProj = camera->ProjectionMatrix(false);
+    if (lastClusterFrustumProj != cameraProj)
+        clusterFrustumsDirty = true;
+
+    if (!clusterFrustumsDirty)
+        return;
+
+    ZoneScoped;
+
+    Matrix4 cameraProjInverse = cameraProj.Inverse();
+    float cameraNearClip = camera->NearClip();
+    float cameraFarClip = camera->FarClip();
+    size_t idx = 0;
+
+    float xStep = 2.0f / NUM_CLUSTER_X;
+    float yStep = 2.0f / NUM_CLUSTER_Y;
+    float zStep = 1.0f / NUM_CLUSTER_Z;
+
+    for (uint32_t z = 0; z < NUM_CLUSTER_Z; ++z)
+    {
+        Vector4 nearVec = cameraProj * Vector4(0.0f, 0.0f, z > 0 ? powf(z * zStep, 2.0f) * cameraFarClip : cameraNearClip, 1.0f);
+        Vector4 farVec = cameraProj * Vector4(0.0f, 0.0f, powf((z + 1) * zStep, 2.0f) * cameraFarClip, 1.0f);
+        float near = nearVec.z / nearVec.w;
+        float far = farVec.z / farVec.w;
+
+        for (uint32_t y = 0; y < NUM_CLUSTER_Y; ++y)
+        {
+            for (uint32_t x = 0; x < NUM_CLUSTER_X; ++x)
+            {
+                Frustum& clusterFrustum = clusterCullData[idx].frustum;
+                BoundingBox& clusterBounds = clusterCullData[idx].bounds;
+                clusterFrustum.vertices[0] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * y, near);
+                clusterFrustum.vertices[1] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * (y + 1), near);
+                clusterFrustum.vertices[2] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * (y + 1), near);
+                clusterFrustum.vertices[3] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * y, near);
+                clusterFrustum.vertices[4] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * y, far);
+                clusterFrustum.vertices[5] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * (y + 1), far);
+                clusterFrustum.vertices[6] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * (y + 1), far);
+                clusterFrustum.vertices[7] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * y, far);
+                clusterFrustum.UpdatePlanes();
+                clusterBounds.Define(clusterFrustum);
+                ++idx;
+            }
+        }
+    }
+
+    lastClusterFrustumProj = cameraProj;
+    clusterFrustumsDirty = false;
+}
+
+void CullOctantsTask::Run(uint32_t threadIndex)
+{
+    ZoneScopedN("CullOctantsTask");
+
+    view->CullOctants(threadIndex, octant, planeMask);
+}
+
+void ProcessDrawablesTask::Run(uint32_t threadIndex)
+{
+    ZoneScopedN("ProcessDrawablesTask");
+
+    view->ProcessDrawables(threadIndex, batch);
+}
+
+void CopyDrawableDataTask::Run(uint32_t /*threadIndex*/)
+{
+    ZoneScopedN("CopyDrawableDataTask");
+
+    for (auto it = result->groupMatrixSources.begin(); it != result->groupMatrixSources.end(); ++it)
+    {
+        uint32_t pos = it->destOffset;
+        for (size_t i = 0; i < it->count; ++i)
+            instanceMatrixData[pos++] = *it->matrices[i];
+    }
+
+    for (auto it = result->skinMatrixSources.begin(); it != result->skinMatrixSources.end(); ++it)
+        memcpy(skinMatrixData.data() + it->destOffset, it->matrices, it->byteSize);
+
+    for (auto it = result->billboardSources.begin(); it != result->billboardSources.end(); ++it)
+        memcpy((void*)(billboardData.data() + it->destOffset), it->vertexData, it->count * sizeof(BillboardVertex));
+}
+
+void SortBatchesTask::Run(uint32_t /*threadIndex*/)
+{
+    ZoneScopedN("SortBatchesTask");
+
+    Batch::Sort(*batches, byDistance, instanceMatrixData.data(), instanceWritePos);
+}
+
+template <class T> void CullLightToGrid(uint32_t x, uint32_t y, uint32_t z, ClusterCullData* cullData, uint8_t* clusterData, Light* light, uint8_t lightId, const T& lightVolume, const Matrix3x4& cameraView)
+{
+    BoundingBox lightBounds;
+    lightBounds.Define(lightVolume);
+    if (lightBounds.min.z > cullData[z * NUM_CLUSTER_X * NUM_CLUSTER_Y].frustum.vertices[4].z || lightBounds.max.z < cullData[z * NUM_CLUSTER_X * NUM_CLUSTER_Y].frustum.vertices[0].z)
+        return;
+
+    for (uint32_t yc = y; yc < y + NUM_CLUSTER_Y / 2; ++yc)
+    {
+        for (uint32_t xc = x; xc < x + NUM_CLUSTER_X / 2; ++xc)
+        {
+            uint32_t idx = xc + yc * NUM_CLUSTER_X + z * NUM_CLUSTER_X * NUM_CLUSTER_Y;
+            uint32_t clusterIdx = idx * MAX_LIGHTS_CLUSTER;
+
+            if (lightBounds.IsInsideFast(cullData[idx].bounds) && cullData[idx].frustum.IsInsideFast(lightBounds))
+            {
+                Vector3 cameraViewPos = cameraView * light->WorldPosition();
+                float distance = cullData[idx].frustum.Distance(cameraViewPos);
+
+                if (cullData[idx].numLights < MAX_LIGHTS_CLUSTER)
+                {
+                    cullData[idx].distances[cullData[idx].numLights] = distance;
+                    clusterData[clusterIdx + cullData[idx].numLights++] = lightId;
+                }
+                else
+                {
+                    // If maximum lights exceeded, overwrite a light that is further away
+                    for (size_t j = 0; j < MAX_LIGHTS_CLUSTER; ++j)
+                    {
+                        if (cullData[idx].distances[j] > distance)
+                        {
+                            cullData[idx].distances[j] = distance;
+                            clusterData[clusterIdx + j] = lightId;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+void CullLightsTask::Run(uint32_t /*threadIndex*/)
+{
+    ZoneScopedN("CullLightsTask");
+
+    // Cull lights against each cluster frustum on the given Z-level
+    const Matrix3x4& cameraView = view->camera->ViewMatrix();
+    std::vector<Light*>& lights = view->lights;
+
+    // Clear old light data first
+    for (uint32_t yc = y; yc < y + NUM_CLUSTER_Y / 2; ++yc)
+    {
+        for (uint32_t xc = x; xc < x + NUM_CLUSTER_X / 2; ++xc)
+        {
+            ClusterCullData* cullData = &view->clusterCullData[xc + yc * NUM_CLUSTER_X + z * NUM_CLUSTER_X * NUM_CLUSTER_Y];
+            cullData->numLights = 0;
+        }
+    }
+
+    // Go through lights and add to each affected cluster. Do culling checks both ways to reduce false positives
+    for (size_t i = 0; i < lights.size(); ++i)
+    {
+        Light* light = lights[i];
+        
+        if (light->GetLightType() == LIGHT_POINT)
+            CullLightToGrid(x, y, z, view->clusterCullData, view->clusterData, light, (uint8_t)i + 1, Sphere(cameraView * light->WorldPosition(), light->Range()), cameraView);
+        else
+            CullLightToGrid(x, y, z, view->clusterCullData, view->clusterData, light, (uint8_t)i + 1, light->WorldFrustum().Transformed(cameraView), cameraView);
+    }
+}

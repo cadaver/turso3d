@@ -4,27 +4,19 @@
 
 #include "Matrix3.h"
 
-#include <string>
-
 /// Rotation represented as a four-dimensional normalized vector.
-class Quaternion
+struct Quaternion
 {
-public:
-    /// Construct undefined.
+    float w;
+    float x;
+    float y;
+    float z;
+
+    /// Construct intentionally undefined for performance.
     Quaternion()
     {
     }
     
-    /// Copy-construct.
-    Quaternion(const Quaternion& quat) :
-        w(quat.w),
-        x(quat.x),
-        y(quat.y),
-        z(quat.z)
-    {
-    }
-    
-    /// Construct from values.
     Quaternion(float w_, float x_, float y_, float z_) :
         w(w_),
         x(x_),
@@ -33,7 +25,6 @@ public:
     {
     }
     
-    /// Construct from a float array.
     Quaternion(const float* data) :
         w(data[0]),
         x(data[1]),
@@ -42,59 +33,41 @@ public:
     {
     }
     
-    /// Construct from an angle (in degrees) and axis.
     Quaternion(float angle, const Vector3& axis)
     {
         FromAngleAxis(angle, axis);
     }
     
-    /// Construct from Euler angles (in degrees.)
     Quaternion(float x, float y, float z)
     {
         FromEulerAngles(x, y, z);
     }
     
-    /// Construct from the rotation difference between two direction vectors.
     Quaternion(const Vector3& start, const Vector3& end)
     {
         FromRotationTo(start, end);
     }
-    
-    /// Construct from orthonormal axes.
+
     Quaternion(const Vector3& xAxis, const Vector3& yAxis, const Vector3& zAxis)
     {
         FromAxes(xAxis, yAxis, zAxis);
     }
 
-    /// Construct from a rotation matrix.
     Quaternion(const Matrix3& matrix)
     {
         FromRotationMatrix(matrix);
     }
     
-    /// Construct by parsing a string.
     Quaternion(const std::string& str)
     {
         FromString(str.c_str());
     }
     
-    /// Construct by parsing a C string.
     Quaternion(const char* str)
     {
         FromString(str);
     }
-    
-    /// Assign from another quaternion.
-    Quaternion& operator = (const Quaternion& rhs)
-    {
-        w = rhs.w;
-        x = rhs.x;
-        y = rhs.y;
-        z = rhs.z;
-        return *this;
-    }
-    
-    /// Add-assign a quaternion.
+
     Quaternion& operator += (const Quaternion& rhs)
     {
         w += rhs.w;
@@ -104,7 +77,6 @@ public:
         return *this;
     }
   
-    /// Multiply-assign a scalar.
     Quaternion& operator *= (float rhs)
     {
         w *= rhs;
@@ -114,20 +86,13 @@ public:
         return *this;
     }
     
-    /// Test for equality with another quaternion without epsilon.
     bool operator == (const Quaternion& rhs) const { return w == rhs.w && x == rhs.x && y == rhs.y && z == rhs.z; }
-    /// Test for inequality with another quaternion without epsilon.
     bool operator != (const Quaternion& rhs) const { return !(*this == rhs); }
-    /// Multiply with a scalar.
     Quaternion operator * (float rhs) const { return Quaternion(w * rhs, x * rhs, y * rhs, z * rhs); }
-    /// Return negation.
     Quaternion operator - () const { return Quaternion(-w, -x, -y, -z); }
-    /// Add a quaternion.
     Quaternion operator + (const Quaternion& rhs) const { return Quaternion(w + rhs.w, x + rhs.x, y + rhs.y, z + rhs.z); }
-    /// Subtract a quaternion.
     Quaternion operator - (const Quaternion& rhs) const { return Quaternion(w - rhs.w, x - rhs.x, y - rhs.y, z - rhs.z); }
     
-    /// Multiply a quaternion.
     Quaternion operator * (const Quaternion& rhs) const
     {
         return Quaternion(
@@ -137,8 +102,7 @@ public:
             w * rhs.z + z * rhs.w + x * rhs.y - y * rhs.x
         );
     }
-    
-    /// Multiply a Vector3.
+
     Vector3 operator * (const Vector3& rhs) const
     {
         Vector3 qVec(x, y, z);
@@ -148,24 +112,22 @@ public:
         return rhs + 2.0f * (cross1 * w + cross2);
     }
     
-    /// Define from an angle (in degrees) and axis.
+    /// Define from an angle in degrees and a rotation axis.
     void FromAngleAxis(float angle, const Vector3& axis);
-    /// Define from Euler angles (in degrees.)
+    /// Define from Euler angles in degrees. Rotation order is Z first, then X, then Y.
     void FromEulerAngles(float x, float y, float z);
-    /// Define from the rotation difference between two direction vectors.
+    /// Define as the shortest rotation from one direction to another.
     void FromRotationTo(const Vector3& start, const Vector3& end);
-    /// Define from orthonormal axes.
+    /// Define from orthonormal axes of the rotated coordinate system.
     void FromAxes(const Vector3& xAxis, const Vector3& yAxis, const Vector3& zAxis);
-    /// Define from a rotation matrix.
     void FromRotationMatrix(const Matrix3& matrix);
-    /// Define from a direction to look in and an up direction. Return true on success, or false if would result in a NaN, in which case the current value remains.
+    /// Define as a rotation that orients the forward (Z) axis to a direction, while keeping the Y axis as close to the up vector as possible. Return false and leave unchanged if the result would be invalid.
     bool FromLookRotation(const Vector3& direction, const Vector3& up = Vector3::UP);
-    /// Parse from a string. Return true on success.
+    /// Parse from 3 space-separated Euler angles, or 4 space-separated components in WXYZ order. Return true on success.
     bool FromString(const std::string& str) { return FromString(str.c_str()); }
-    /// Parse from a C string. Return true on success.
+    /// Parse from 3 space-separated Euler angles, or 4 space-separated components in WXYZ order. Return true on success.
     bool FromString(const char* string);
 
-    /// Normalize to unit length.
     void Normalize()
     {
         float lenSquared = LengthSquared();
@@ -179,7 +141,6 @@ public:
         }
     }
     
-    /// Return normalized to unit length.
     Quaternion Normalized() const
     {
         float lenSquared = LengthSquared();
@@ -192,7 +153,6 @@ public:
             return *this;
     }
     
-    /// Return inverse.
     Quaternion Inverse() const
     {
         float lenSquared = LengthSquared();
@@ -204,27 +164,21 @@ public:
             return IDENTITY;
     }
     
-    /// Return squared length.
     float LengthSquared() const { return w * w + x * x + y * y + z * z; }
-    /// Calculate dot product.
     float DotProduct(const Quaternion& rhs) const { return w * rhs.w + x * rhs.x + y * rhs.y + z * rhs.z; }
-    /// Test for equality with another quaternion with epsilon.
     bool Equals(const Quaternion& rhs, float epsilon = M_EPSILON) const { return ::Equals(w, rhs.w, epsilon) && ::Equals(x, rhs.x, epsilon) && ::Equals(y, rhs.y, epsilon) && ::Equals(z, rhs.z, epsilon); }
-    /// Return whether is NaN.
     bool IsNaN() const { return ::IsNaN(w) || ::IsNaN(x) || ::IsNaN(y) || ::IsNaN(z); }
-    /// Return conjugate.
     Quaternion Conjugate() const { return Quaternion(w, -x, -y, -z); }
     
-    /// Return Euler angles in degrees.
+    /// Return Euler angles in degrees. Rotation order is Z first, then X, then Y.
     Vector3 EulerAngles() const;
-    /// Return yaw angle in degrees.
+    /// Return rotation around the Y axis in degrees.
     float YawAngle() const;
-    /// Return pitch angle in degrees.
+    /// Return rotation around the X axis in degrees.
     float PitchAngle() const;
-    /// Return roll angle in degrees.
+    /// Return rotation around the Z axis in degrees.
     float RollAngle() const;
 
-    /// Return the rotation matrix that corresponds to this quaternion.
     Matrix3 RotationMatrix() const
     {
         return Matrix3(
@@ -240,24 +194,12 @@ public:
         );
     }
 
-    /// Spherical interpolation with another quaternion.
+    /// Spherical interpolation along the shortest path.
     Quaternion Slerp(Quaternion rhs, float t) const;
-    /// Normalized linear interpolation with another quaternion.
+    /// Normalized linear interpolation. Faster than Slerp(), but does not have constant angular velocity.
     Quaternion Nlerp(Quaternion rhs, float t, bool shortestPath = false) const;
-    /// Return float data.
     const float* Data() const { return &w; }
-    /// Return as string.
     std::string ToString() const;
-    
-    /// W coordinate.
-    float w;
-    /// X coordinate.
-    float x;
-    /// Y coordinate.
-    float y;
-    /// Z coordinate.
-    float z;
-    
-    /// Identity quaternion.
+
     static const Quaternion IDENTITY;
 };

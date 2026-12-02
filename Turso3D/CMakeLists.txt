@@ -2,11 +2,6 @@
 
 set (TARGET_NAME Turso3D)
 
-# Requires C++ 17
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 # Macro to add files from a directory grouped to the solution file
 macro (add_engine_directory DIRECTORY)
     file (GLOB DIR_FILES ${DIRECTORY}/*.h ${DIRECTORY}/*.c ${DIRECTORY}/*.cpp)
@@ -21,17 +16,18 @@ macro (add_engine_directory_group DIRECTORY GROUP)
     list (APPEND SOURCE_FILES ${DIR_FILES})
 endmacro ()
 
-add_engine_directory (Graphics)
+add_engine_directory (Audio)
+add_engine_directory (Base)
+add_engine_directory (Gfx)
 add_engine_directory (Input)
 add_engine_directory (IO)
 add_engine_directory (Math)
-add_engine_directory (Object)
 add_engine_directory (Physics)
-add_engine_directory (Renderer)
+add_engine_directory (Render)
 add_engine_directory (Resource)
 add_engine_directory (Scene)
-add_engine_directory (Thread)
-add_engine_directory (Time)
+add_engine_directory (UI)
+add_engine_directory_group (. "")
 
 add_definitions (-DSDL_MAIN_HANDLED)
 
@@ -47,4 +43,4 @@ if (NOT EMSCRIPTEN)
     target_link_libraries (${TARGET_NAME} PUBLIC GLEW)
 endif ()
 
-target_link_libraries (${TARGET_NAME} PUBLIC SDL3-static Jolt STB Tracy)
+target_link_libraries (${TARGET_NAME} PUBLIC ImGui Jolt MojoAL SDL3-static STB Tracy)

@@ -1,53 +1,94 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "../IO/Log.h"
-#include "../IO/Stream.h"
-#include "../Object/ObjectResolver.h"
-#include "../Resource/JSONFile.h"
+#include "Logic.h"
+#include "Node.h"
 #include "Scene.h"
-#include "SpatialNode.h"
+#include "../Base/Tasks.h"
+#include "../Base/ThreadUtils.h"
+#include "../Gfx/Gfx.h"
+#include "../IO/Log.h"
+#include "../Physics/PhysicsWorld.h"
+#include "../Render/LightEnvironment.h"
+#include "../Render/Octree.h"
+#include "../Resource/JSONFile.h"
 
 #include <tracy/Tracy.hpp>
 
-Scene::Scene() :
-    nextNodeId(1)
+/// %Task for updating node transforms in parent-to-child order.
+struct UpdateNodesTask : public Task
 {
-    // Register self to allow finding by ID
-    AddNode(this);
+    void Run(uint32_t threadIndex) override;
+
+    Scene* scene;
+    uint32_t pageIdx;
+    std::vector<Drawable*> drawables;
+};
+
+/// %Task for notifying drawables whose scene node transform changed.
+struct UpdateDrawablesTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    Drawable** start;
+    Drawable** end;
+};
+
+/// %Task for post-updating logic components.
+struct PostUpdateLogicsTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    Scene* scene;
+    Logic** start;
+    Logic** end;
+    float deltaTime;
+};
+
+/// %Task for simulating physics during post-update.
+struct UpdatePhysicsTask : public Task
+{
+    void Run(uint32_t threadIndex) override;
+
+    Scene* scene;
+    float deltaTime;
+};
+
+Scene::Scene() :
+    octree(Octree::Allocate()),
+    physicsWorld(PhysicsWorld::Allocate()),
+    lightEnvironment(LightEnvironment::Allocate()),
+    updatePhysicsTask(new UpdatePhysicsTask()),
+    pendingPostUpdateTasks(0),
+    maxDeltaTime(DEFAULT_MAX_DELTATIME)
+{
+    octree->SetScene(this);
+    physicsWorld->SetScene(this);
+    ResetArrays();
 }
 
 Scene::~Scene()
 {
-    // Node destructor will also remove children. But at that point the node<>id maps have been destroyed so must tear down the scene tree already here
-    RemoveAllChildren();
-    RemoveNode(this);
-    assert(nodes.empty());
+    Clear();
 }
 
-void Scene::RegisterObject()
+void Scene::Register()
 {
-    // Register scene allocator with small initial capacity with the assumption that we don't create many of them (unlike other scene nodes)
-    RegisterFactory<Scene>(1);
-    RegisterDerivedType<Scene, Node>();
-    CopyBaseAttributes<Scene, Node>();
-}
-
-void Scene::Save(Stream& dest)
-{
-    ZoneScoped;
-    
-    LOGINFO("Saving scene to " + dest.Name());
-    
-    dest.WriteFileID("SCNE");
-    Node::Save(dest);
+    // Register allocator with small initial capacity with the assumption that we don't create many of them
+    RegisterType<Scene, 1>();
 }
 
 bool Scene::Load(Stream& source)
 {
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not load scene during threaded PostUpdate");
+        return false;
+    }
+
     ZoneScoped;
-    
+
     LOGINFO("Loading scene from " + source.Name());
-    
+
     std::string fileId = source.ReadFileID();
     if (fileId != "SCNE")
     {
@@ -55,106 +96,144 @@ bool Scene::Load(Stream& source)
         return false;
     }
 
-    StringHash ownType = source.Read<StringHash>();
-    unsigned ownId = source.Read<unsigned>();
-    if (ownType != TypeStatic())
-    {
-        LOGERROR("Mismatching type of scene root node in scene file");
-        return false;
-    }
+    ObjectResolver resolver;
 
     Clear();
 
-    ObjectResolver resolver;
-    resolver.StoreObject(ownId, this);
-    Node::Load(source, resolver);
-    resolver.Resolve();
+    octree->Load(source, resolver);
+    physicsWorld->Load(source, resolver);
+    lightEnvironment->Load(source, resolver);
 
+    size_t numNodes = source.ReadVLE();
+    for (size_t i = 0; i < numNodes; ++i)
+    {
+        Node* node = CreateNode();
+        node->Load(source, resolver);
+    }
+
+    PostLoad(resolver);
     return true;
 }
 
-bool Scene::LoadJSON(const JSONValue& source)
+bool Scene::Save(Stream& dest)
 {
     ZoneScoped;
-    
-    StringHash ownType(source["type"].GetString());
-    unsigned ownId = (unsigned)source["id"].GetNumber();
 
-    if (ownType != TypeStatic())
+    LOGINFO("Saving scene to " + dest.Name());
+
+    dest.WriteFileID("SCNE");
+
+    octree->Save(dest);
+    physicsWorld->Save(dest);
+    lightEnvironment->Save(dest);
+
+    std::vector<Node*> nodesToSave;
+    for (auto it = nodes.begin(); it != nodes.end(); ++it)
     {
-        LOGERROR("Mismatching type of scene root node in scene file");
-        return false;
+        Node* node = *it;
+        if (node && !node->IsTemporary() && !node->Parent())
+            nodesToSave.push_back(node);
     }
 
-    Clear();
-
-    ObjectResolver resolver;
-    resolver.StoreObject(ownId, this);
-    Node::LoadJSON(source, resolver);
-    resolver.Resolve();
+    dest.WriteVLE((uint32_t)nodesToSave.size());
+    for (auto it = nodesToSave.begin(); it != nodesToSave.end(); ++it)
+        (*it)->Save(dest);
 
     return true;
 }
 
 bool Scene::LoadJSON(Stream& source)
 {
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not load scene during threaded PostUpdate");
+        return false;
+    }
+
     ZoneScoped;
 
     LOGINFO("Loading scene from " + source.Name());
-    
+
     JSONFile json;
-    bool success = json.Load(source);
-    LoadJSON(json.Root());
-    return success;
+    if (!json.Load(source))
+        return false;
+
+    ObjectResolver resolver;
+
+    Clear();
+
+    octree->LoadJSON(json.Root()["octree"], resolver);
+    physicsWorld->LoadJSON(json.Root()["physicsWorld"], resolver);
+    lightEnvironment->LoadJSON(json.Root()["lightEnvironment"], resolver);
+
+    const JSONArray& nodeArray = json.Root()["nodes"].GetArray();
+    for (auto it = nodeArray.begin(); it != nodeArray.end(); ++it)
+    {
+        Node* node = CreateNode();
+        node->LoadJSON(*it, resolver);
+    }
+
+    PostLoad(resolver);
+    return true;
 }
 
 bool Scene::SaveJSON(Stream& dest)
 {
     ZoneScoped;
-    
+
     LOGINFO("Saving scene to " + dest.Name());
-    
+
     JSONFile json;
-    Node::SaveJSON(json.Root());
+
+    octree->SaveJSON(json.Root()["octree"]);
+    physicsWorld->SaveJSON(json.Root()["physicsWorld"]);
+    lightEnvironment->SaveJSON(json.Root()["lightEnvironment"]);
+
+    JSONValue& nodeArray = json.Root()["nodes"];
+    for (auto it = nodes.begin(); it != nodes.end(); ++it)
+    {
+        Node* node = *it;
+        if (node && !node->IsTemporary() && !node->Parent())
+        {
+            JSONValue nodeDest;
+            node->SaveJSON(nodeDest);
+            nodeArray.Push(nodeDest);
+        }
+    }
+
     return json.Save(dest);
 }
 
 Node* Scene::Instantiate(Stream& source)
 {
     ZoneScoped;
-    
-    ObjectResolver resolver;
-    StringHash childType(source.Read<StringHash>());
-    unsigned childId = source.Read<unsigned>();
 
-    Node* child = CreateChild(childType);
-    if (child)
+    ObjectResolver resolver;
+
+    Node* node = CreateNode();
+    if (node)
     {
-        resolver.StoreObject(childId, child);
-        child->Load(source, resolver);
-        resolver.Resolve();
+        node->Load(source, resolver);
+        PostLoad(resolver);
     }
 
-    return child;
+    return node;
 }
 
 Node* Scene::InstantiateJSON(const JSONValue& source)
 {
     ZoneScoped;
-    
-    ObjectResolver resolver;
-    StringHash childType(source["type"].GetString());
-    unsigned childId = (unsigned)source["id"].GetNumber();
 
-    Node* child = CreateChild(childType);
-    if (child)
+    ObjectResolver resolver;
+
+    Node* node = CreateNode();
+    if (node)
     {
-        resolver.StoreObject(childId, child);
-        child->LoadJSON(source, resolver);
-        resolver.Resolve();
+        node->LoadJSON(source, resolver);
+        PostLoad(resolver);
     }
 
-    return child;
+    return node;
 }
 
 Node* Scene::InstantiateJSON(Stream& source)
@@ -166,79 +245,434 @@ Node* Scene::InstantiateJSON(Stream& source)
     return InstantiateJSON(json.Root());
 }
 
-void Scene::Clear()
+void Scene::Update(float deltaTime)
 {
-    RemoveAllChildren();
-    nextNodeId = 1;
-}
-
-Node* Scene::FindNode(unsigned id_) const
-{
-    auto it = nodes.find(id_);
-    return it != nodes.end() ? it->second : nullptr;
-}
-
-void Scene::AddNode(Node* node)
-{
-    if (!node || node->ParentScene() == this)
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not start new scene update during threaded PostUpdate");
         return;
-
-    while (nodes.find(nextNodeId) != nodes.end())
-    {
-        ++nextNodeId;
-        if (!nextNodeId)
-            ++nextNodeId;
     }
 
-    Scene* oldScene = node->ParentScene();
-    if (oldScene)
-    {
-        unsigned oldId = node->Id();
-        oldScene->nodes.erase(oldId);
-    }
+    ZoneScoped;
 
-    nodes[nextNodeId] = node;
-    node->SetScene(this);
-    node->SetId(nextNodeId);
+    deltaTime = Min(deltaTime, maxDeltaTime);
 
-    ++nextNodeId;
+    ProcessRemoveQueue();
 
-    // If node has children, add them to the scene as well
-    if (node->NumChildren())
-    {
-        const std::vector<SharedPtr<Node> >& nodeChildren = node->Children();
-        for (auto it = nodeChildren.begin(); it != nodeChildren.end(); ++it)
-            AddNode(*it);
-    }
+    // Update logic components in order in the main thread
+    UpdateLogicComponents(deltaTime);
+
+    ProcessRemoveQueue();
+
+    // Then update transforms & drawable components
+    UpdateTransforms();
+
+    // Octree update is left for view preparation phase, to coincide with possible occlusion culling
 }
 
-void Scene::RemoveNode(Node* node)
+void Scene::PostUpdate(float deltaTime)
 {
-    if (!node || node->ParentScene() != this)
-        return;
-
-    nodes.erase(node->Id());
-    node->SetScene(nullptr);
-    node->SetId(0);
+    ZoneScoped;
     
-    // If node has children, remove them from the scene as well
-    if (node->NumChildren())
+    deltaTime = Min(deltaTime, maxDeltaTime);
+
+    size_t componentsPerTask = Max((size_t)16, logicPostUpdates.size() / Tasks::NumThreads() / 4);
+    size_t taskIdx = 0;
+
+    for (size_t start = 0; start < logicPostUpdates.size(); start += componentsPerTask)
     {
-        const std::vector<SharedPtr<Node> >& nodeChildren = node->Children();
-        for (auto it = nodeChildren.begin(); it != nodeChildren.end(); ++it)
-            RemoveNode(*it);
+        size_t end = Min(start + componentsPerTask, logicPostUpdates.size());
+
+        PostUpdateLogicsTask* task = GetFreeTask(updateLogicsTasks, taskIdx++);
+        task->scene = this;
+        task->start = logicPostUpdates.data()  + start;
+        task->end = logicPostUpdates.data() + end;
+        task->deltaTime = deltaTime;
+    }
+
+    pendingPostUpdateTasks.store(taskIdx + 1); // Account also for the physics update task
+
+    if (taskIdx)
+        Tasks::Queue(taskIdx, reinterpret_cast<Task**>(&updateLogicsTasks[0]));
+
+    updatePhysicsTask->scene = this;
+    updatePhysicsTask->deltaTime = deltaTime;
+    Tasks::Queue(updatePhysicsTask);
+}
+
+void Scene::SetMaxDeltaTime(float maxTime)
+{
+    maxDeltaTime = Max(M_EPSILON, maxTime);
+}
+
+Node* Scene::CreateNode(const std::string& name, Node* parent)
+{
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not create scene nodes during threaded PostUpdate");
+        return nullptr;
+    }
+
+    Node* node = Node::Allocate();
+
+    uint32_t newId = GetFreeNodeId(parent ? parent->Id() : 0);
+    StoreNodeData(newId, node, name);
+    node->SetScene(this, newId);
+    if (parent)
+        node->SetParent(parent);
+    
+    return node;
+}
+
+Node* Scene::CreateNode(const char* name, Node* parent)
+{
+    return CreateNode(std::string(name), parent);
+}
+
+void Scene::RemoveNode(Node* node, bool immediate)
+{
+    if (!node)
+        return;
+    
+    if (InPostUpdate() || !immediate)
+    {
+        std::lock_guard<std::mutex> lock(removeQueueMutex);
+        removeQueue.push_back(node->Id());
+        return;
+    }
+    
+    uint32_t id = node->Id();
+    nodes[id].Reset();
+}
+
+bool Scene::Clear()
+{
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not clear scene during threaded PostUpdate");
+        return false;
+    }
+
+    // Clear logicPostUpdates beforehand to prevent need of logic components removing themselves one by one.
+    removeQueue.clear();
+    logicPostUpdates.clear();
+
+    for (size_t i = 1; i < nodes.size(); ++i)
+    {
+        // Only destroy root-level nodes, child nodes will be destroyed as a result
+        if (nodes[i] && !nodes[i]->Parent())
+            nodes[i].Reset();
+    }
+
+    ResetArrays();
+    return true;
+}
+
+Node* Scene::GetNode(uint32_t id) const
+{
+    return id < nodes.size() ? nodes[id] : nullptr;
+}
+
+uint32_t Scene::GetFreeNodeId(uint32_t parentId)
+{
+    for (auto it = freeNodeIds.begin(); it != freeNodeIds.end(); ++it)
+    {
+        if (*it > parentId)
+        {
+            uint32_t ret = *it;
+            freeNodeIds.erase(ret);
+            return ret;
+        }
+    }
+
+    return (uint32_t)nodes.size();
+}
+
+void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
+{
+    uint32_t oldId = node->Id();
+    uint32_t newId = GetFreeNodeId(parentId);
+    
+    if (newId != oldId)
+    {
+        nodes[oldId].Detach();
+        Component* drawable = drawables[oldId].Detach();
+        Component* physical = physicals[oldId].Detach();
+        Component* logic = logics[oldId].Detach();
+
+        // Clear old id's dirty bit
+        uint64_t dirtyBit = 1ULL << (oldId & NODE_BIT_MASK);
+        uint32_t idx = oldId >> NODE_BIT_SHIFT;
+        dirtyBits[idx] &= ~dirtyBit;
+
+        StoreNodeData(newId, node, names[oldId], localTransforms[oldId], worldTransforms[oldId], drawable, physical, logic, lastVisible[oldId]);
+        node->SetScene(this, newId, oldId);
+        if (drawable)
+            drawable->SetScene(this, newId, oldId);
+        if (physical)
+            physical->SetScene(this, newId, oldId);
+        if (logic)
+            logic->SetScene(this, newId, oldId);
+
+        // The old id can now be reused
+        freeNodeIds.insert(oldId);
+    }
+
+    // Repeat with children that are now ordered before the parent. Their own children are guaranteed to be after them
+    Node* child = node->FirstChild();
+    while (child)
+    {
+        child->SetParentId(newId);
+        localTransforms[child->Id()].parentId = newId;
+        if (child->Id() < newId)
+            EnsureUpdateOrder(child, newId);
+        child = child->NextSibling();
     }
 }
 
-void RegisterSceneLibrary()
+void Scene::StoreNodeData(uint32_t id, Node* node, const std::string& name, const LocalTransform& localTransform, const Matrix3x4& worldTransform, Component* drawable, Component* physical, Component* logic, uint32_t lastVisibleFrame)
 {
-    static bool registered = false;
-    if (registered)
+    // Calculate hash first, as the name may refer to an existing element of the names vector, which is invalidated if it reallocates
+    StringHash nameHash(name);
+
+    if (id == nodes.size())
+    {
+        nodes.push_back(node);
+        names.push_back(name);
+        nameHashes.push_back(nameHash);
+        localTransforms.push_back(localTransform);
+        worldTransforms.push_back(worldTransform);
+        worldBounds.push_back(BoundingBox());
+        drawables.push_back(drawable);
+        physicals.push_back(physical);
+        logics.push_back(logic);
+        lastVisible.push_back(lastVisibleFrame);
+    }
+    else
+    {
+        nodes[id] = node;
+        names[id] = name;
+        nameHashes[id] = nameHash;
+        localTransforms[id] = localTransform;
+        worldTransforms[id] = worldTransform;
+        worldBounds[id] = BoundingBox();
+        drawables[id] = drawable;
+        physicals[id] = physical;
+        logics[id] = logic;
+        lastVisible[id] = lastVisibleFrame;
+    }
+
+    if (dirtyBits.size() < (nodes.size() + NODE_BIT_MASK) >> NODE_BIT_SHIFT)
+        dirtyBits.push_back(0);
+    if (dirtyPages.size() < (dirtyBits.size() + NODE_BIT_MASK) >> NODE_BIT_SHIFT)
+        dirtyPages.push_back(0);
+    if (logicUpdateBits.size() < (nodes.size() + NODE_BIT_MASK) >> NODE_BIT_SHIFT)
+        logicUpdateBits.push_back(0);
+    if (logicUpdatePages.size() < (dirtyBits.size() + NODE_BIT_MASK) >> NODE_BIT_SHIFT)
+        logicUpdatePages.push_back(0);
+}
+
+void Scene::PostLoad(const ObjectResolver& resolver)
+{
+    for (auto it = resolver.begin(); it != resolver.end(); ++it)
+    {
+        if (it->second && it->second->TypeId() == Node::TypeIdStatic())
+        {
+            uint32_t id = static_cast<Node*>(it->second)->Id();
+            // Optimization: we know that drawables do not have cross-node references
+            if (physicals[id])
+                physicals[id]->PostLoad(resolver);
+            if (logics[id])
+                logics[id]->PostLoad(resolver);
+        }
+    }
+}
+
+void Scene::ResetArrays()
+{
+    nodes.resize(1);
+    names.resize(1);
+    nameHashes.resize(1);
+    localTransforms.resize(1);
+    worldTransforms.resize(1);
+    worldBounds.resize(1);
+    drawables.resize(1);
+    physicals.resize(1);
+    logics.resize(1);
+    lastVisible.resize(1);
+
+    dirtyBits.clear();
+    dirtyPages.clear();
+    logicUpdateBits.clear();
+    logicUpdatePages.clear();
+    freeNodeIds.clear();
+}
+
+void Scene::UpdateLogicComponents(float deltaTime)
+{
+    ZoneScoped;
+
+    uint32_t numPages = (uint32_t)logicUpdatePages.size();
+
+    for (uint32_t i = 0; i < numPages; ++i)
+    {
+        uint64_t pageBits = logicUpdatePages[i];
+        while (pageBits)
+        {
+            uint32_t bitsIdx = i * NODE_BIT_SIZE + CountTrailingZeroes(pageBits);
+            uint64_t bits = logicUpdateBits[bitsIdx];
+
+            while (bits)
+            {
+                uint32_t id = bitsIdx * NODE_BIT_SIZE + CountTrailingZeroes(bits);
+                Logic* logic = static_cast<Logic*>(logics[id].Get());
+                assert(logic);
+
+                logic->Update(deltaTime);
+                bits &= ~(1ULL << (id & NODE_BIT_MASK));
+            }
+
+            pageBits &= ~(1ULL << (bitsIdx & NODE_BIT_MASK));
+        }
+    }
+}
+
+void Scene::UpdateTransforms()
+{
+    ZoneScoped;
+
+    // First phase: update all world transforms
+    size_t taskIdx = 0;
+
+    for (size_t i = 0; i < dirtyPages.size(); ++i)
+    {
+        if (dirtyPages[i])
+        {
+            UpdateNodesTask* task = GetFreeTask(updateNodesTasks, taskIdx++);
+            task->scene = this;
+            task->pageIdx = (uint32_t)i;
+            task->drawables.clear();
+        }
+    }
+
+    if (taskIdx)
+    {
+        Tasks::Queue(taskIdx, reinterpret_cast<Task**>(updateNodesTasks.data()));
+        Tasks::Complete();
+    }
+
+    // Second phase: notify components in nodes that updated their world transforms
+    size_t compTaskIdx = 0;
+
+    for (size_t i = 0; i < taskIdx; ++i)
+    {
+        if (updateNodesTasks[i]->drawables.size())
+        {
+            UpdateDrawablesTask* task = GetFreeTask(updateDrawablesTasks, compTaskIdx++);
+            task->start = updateNodesTasks[i]->drawables.data();
+            task->end = updateNodesTasks[i]->drawables.data() + updateNodesTasks[i]->drawables.size();
+        }
+    }
+
+    if (compTaskIdx)
+    {
+        Tasks::Queue(compTaskIdx, reinterpret_cast<Task**>(updateDrawablesTasks.data()));
+        Tasks::Complete();
+    }
+}
+
+void Scene::ProcessRemoveQueue()
+{
+    if (InPostUpdate())
+    {
+        LOGWARNING("ProcessRemoveQueue() called while scene post-updates are still in progress");
         return;
+    }
 
-    Node::RegisterObject();
-    Scene::RegisterObject();
-    SpatialNode::RegisterObject();
+    for (auto it = removeQueue.begin(); it != removeQueue.end(); ++it)
+        RemoveNode(nodes[*it], true);
 
-    registered = true;
+    removeQueue.clear();
+}
+
+void UpdateNodesTask::Run(uint32_t /*threadIndex*/)
+{
+    ZoneScopedN("UpdateNodesTask");
+
+    uint64_t pageBits = scene->dirtyPages[pageIdx];
+    uint32_t currentFrame = Gfx::CurrentFrame();
+
+    while (pageBits)
+    {
+        uint32_t bitsIdx = pageIdx * NODE_BIT_SIZE + CountTrailingZeroes(pageBits);
+        uint64_t bits = scene->dirtyBits[bitsIdx];
+
+        while (bits)
+        {
+            uint32_t id = bitsIdx * NODE_BIT_SIZE + CountTrailingZeroes(bits);
+            LocalTransform& local = scene->localTransforms[id];
+
+            if (local.parentId)
+            {
+                // If parent is on a different page, there is a possibility of a race condition. In that case calculate explicitly
+                if ((local.parentId >> NODE_PAGE_SHIFT) != (id >> NODE_PAGE_SHIFT))
+                    scene->nodes[id]->RecalculateWorldTransform();
+                else
+                    scene->worldTransforms[id] = scene->worldTransforms[local.parentId] * Matrix3x4(local.position, local.rotation, local.scale);
+            }
+            else
+                scene->worldTransforms[id] = Matrix3x4(local.position, local.rotation, local.scale);
+
+            local.lastUpdateFrame = currentFrame;
+
+            // Handle drawable update later once all world transforms are current
+            Drawable* drawable = static_cast<Drawable*>(scene->drawables[id].Get());
+            if (drawable)
+                drawables.push_back(drawable);
+
+            // Note: physics or logic components don't need update here
+            bits &= ~(1ULL << (id & NODE_BIT_MASK));
+        }
+
+        scene->dirtyBits[bitsIdx] = 0;
+        pageBits &= ~(1ULL << (bitsIdx & NODE_BIT_MASK));
+    }
+
+    scene->dirtyPages[pageIdx] = 0;
+}
+
+void UpdateDrawablesTask::Run(uint32_t threadIndex)
+{
+    ZoneScopedN("UpdateDrawablesTask");
+
+    Drawable** ptr = start;
+
+    while (ptr != end)
+    {
+        Drawable* drawable = *ptr;
+        drawable->PostTransformUpdate(threadIndex);
+        ++ptr;
+    }
+}
+
+void PostUpdateLogicsTask::Run(uint32_t threadIndex)
+{
+    ZoneScopedN("PostUpdateLogicsTask");
+
+    Logic** ptr = start;
+
+    while (ptr != end)
+    {
+        Logic* logic = *ptr;
+        logic->PostUpdate(threadIndex, deltaTime);
+        ++ptr;
+    }
+
+    scene->pendingPostUpdateTasks.fetch_sub(1);
+}
+
+void UpdatePhysicsTask::Run(uint32_t /*threadIndex*/)
+{
+    scene->GetPhysicsWorld()->Update(deltaTime);
+    scene->pendingPostUpdateTasks.fetch_sub(1);
 }

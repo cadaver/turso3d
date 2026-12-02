@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 const JSONValue JSONValue::EMPTY;
 const std::string JSONValue::emptyString;
@@ -22,7 +23,7 @@ JSONValue::JSONValue() :
 JSONValue::JSONValue(const JSONValue& value) :
     type(JSON_NULL)
 {
-    *this = value;
+    CopyFrom(value);
 }
 
 JSONValue::JSONValue(bool value) :
@@ -37,7 +38,7 @@ JSONValue::JSONValue(int value) :
     *this = value;
 }
 
-JSONValue::JSONValue(unsigned value) :
+JSONValue::JSONValue(uint32_t value) :
     type(JSON_NULL)
 {
     *this = value;
@@ -86,8 +87,21 @@ JSONValue::~JSONValue()
 
 JSONValue& JSONValue::operator = (const JSONValue& rhs)
 {
+    if (this != &rhs)
+    {
+        // Copy first, as the source may be contained within this value, and would be destroyed by changing the type
+        JSONValue copy(rhs);
+        std::swap(type, copy.type);
+        std::swap(data, copy.data);
+    }
+
+    return *this;
+}
+
+void JSONValue::CopyFrom(const JSONValue& rhs)
+{
     SetType(rhs.type);
-    
+
     switch (type)
     {
     case JSON_BOOL:
@@ -113,8 +127,6 @@ JSONValue& JSONValue::operator = (const JSONValue& rhs)
     default:
         break;
     }
-    
-    return *this;
 }
 
 JSONValue& JSONValue::operator = (bool rhs)
@@ -131,7 +143,7 @@ JSONValue& JSONValue::operator = (int rhs)
     return *this;
 }
 
-JSONValue& JSONValue::operator = (unsigned rhs)
+JSONValue& JSONValue::operator = (uint32_t rhs)
 {
     SetType(JSON_NUMBER);
     data.numberValue = (double)rhs;
@@ -260,45 +272,45 @@ bool JSONValue::FromString(const char* string)
     return Parse(pos, end);
 }
 
-void JSONValue::FromBinary(Stream& source)
+void JSONValue::FromBinary(Stream& src)
 {
-    JSONType newType = (JSONType)source.Read<unsigned char>();
+    JSONType newType = (JSONType)src.Read<uint8_t>();
 
     switch (newType)
     {
     case JSON_NULL:
-        Clear();
+        SetNull();
         break;
 
     case JSON_BOOL:
-        *this = source.Read<bool>();
+        *this = src.Read<bool>();
         break;
 
     case JSON_NUMBER:
-        *this = source.Read<double>();
+        *this = src.Read<double>();
         break;
 
     case JSON_STRING:
-        *this = source.Read<std::string>();
+        *this = src.Read<std::string>();
         break;
 
     case JSON_ARRAY:
         {
             SetEmptyArray();
-            size_t num = source.ReadVLE();
-            for (size_t i = 0; i < num && !source.IsEof(); ++i)
-                Push(source.Read<JSONValue>());
+            size_t num = src.ReadVLE();
+            for (size_t i = 0; i < num && !src.IsEof(); ++i)
+                Push(src.Read<JSONValue>());
         }
         break;
 
     case JSON_OBJECT:
         {
             SetEmptyObject();
-            size_t num = source.ReadVLE();
-            for (size_t i = 0; i < num && !source.IsEof(); ++i)
+            size_t num = src.ReadVLE();
+            for (size_t i = 0; i < num && !src.IsEof(); ++i)
             {
-                std::string key = source.Read<std::string>();
-                (*this)[key] = source.Read<JSONValue>();
+                std::string key = src.Read<std::string>();
+                (*this)[key] = src.Read<JSONValue>();
             }
         }
         break;
@@ -390,7 +402,7 @@ std::string JSONValue::ToString(int spacing) const
 
 void JSONValue::ToBinary(Stream& dest) const
 {
-    dest.Write((unsigned char)type);
+    dest.Write((uint8_t)type);
 
     switch (type)
     {
@@ -409,7 +421,7 @@ void JSONValue::ToBinary(Stream& dest) const
     case JSON_ARRAY:
         {
             const JSONArray& array = GetArray();
-            dest.WriteVLE(array.size());
+            dest.WriteVLE((uint32_t)array.size());
             for (auto it = array.begin(); it != array.end(); ++it)
                 it->ToBinary(dest);
         }
@@ -418,7 +430,7 @@ void JSONValue::ToBinary(Stream& dest) const
     case JSON_OBJECT:
         {
             const JSONObject& object = GetObject();
-            dest.WriteVLE(object.size());
+            dest.WriteVLE((uint32_t)object.size());
             for (auto it = object.begin(); it != object.end(); ++it)
             {
                 dest.Write(it->first);
@@ -587,7 +599,7 @@ bool JSONValue::Parse(const char*& pos, const char*& end)
         *this = true;
         return MatchString("rue", pos, end);
     }
-    else if (isdigit(c) || c == '-')
+    else if (isdigit((unsigned char)c) || c == '-')
     {
         --pos;
         *this = strtod(pos, const_cast<char**>(&pos));
@@ -713,7 +725,8 @@ void JSONValue::WriteJSONString(std::string& dest, const std::string& str)
     {
         char c = *it;
         
-        if (c >= 0x20 && c != '\"' && c != '\\')
+        // Note: compare as unsigned so that UTF-8 multibyte sequences are passed through as-is
+        if ((unsigned char)c >= 0x20 && c != '\"' && c != '\\')
             dest += c;
         else
         {
@@ -749,7 +762,7 @@ void JSONValue::WriteJSONString(std::string& dest, const std::string& str)
             default:
                 {
                     char buffer[6];
-                    sprintf(buffer, "u%04x", (unsigned)c);
+                    snprintf(buffer, sizeof buffer, "u%04x", (uint32_t)(unsigned char)c);
                     dest += buffer;
                 }
                 break;
@@ -823,9 +836,13 @@ bool JSONValue::ReadJSONString(std::string& dest, const char*& pos, const char*&
                 
             case 'u':
                 {
-                    /// \todo Doesn't handle unicode
-                    unsigned code;
-                    sscanf(pos, "%4x", &code);
+                    // TODO: Doesn't handle unicode
+                    if (end - pos < 4)
+                        return false;
+                    char hexDigits[5];
+                    memcpy(hexDigits, pos, 4);
+                    hexDigits[4] = 0;
+                    uint32_t code = (uint32_t)strtoul(hexDigits, nullptr, 16);
                     pos += 4;
                     dest += (char)code;
                 }

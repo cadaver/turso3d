@@ -2,9 +2,11 @@
 
 #include "StringUtils.h"
 
-#include <cstdarg>
-#include <cstring>
 #include <cctype>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 size_t CountElements(const std::string& string, char separator)
 {
@@ -90,7 +92,7 @@ std::string ToLower(const std::string& string)
     std::string ret(string);
 
     for (size_t i = 0; i < ret.length(); ++i)
-        ret[i] = (char)tolower(ret[i]);
+        ret[i] = (char)tolower((unsigned char)ret[i]);
 
     return ret;
 }
@@ -100,7 +102,7 @@ std::string ToUpper(const std::string& string)
     std::string ret(string);
 
     for (size_t i = 0; i < ret.length(); ++i)
-        ret[i] = (char)toupper(ret[i]);
+        ret[i] = (char)toupper((unsigned char)ret[i]);
 
     return ret;
 }
@@ -156,12 +158,12 @@ void ReplaceInPlace(std::string& string, char replaceThis, char replaceWith)
 
 bool StartsWith(const std::string& string, const std::string& substring)
 {
-    return string.find(substring) == 0;
+    return string.compare(0, substring.length(), substring) == 0;
 }
 
 bool EndsWith(const std::string& string, const std::string& substring)
 {
-    return string.rfind(substring) == string.length() - substring.length();
+    return string.length() >= substring.length() && string.compare(string.length() - substring.length(), substring.length(), substring) == 0;
 }
 
 std::vector<std::string> Split(const std::string& string, char separator)
@@ -276,34 +278,24 @@ std::string ToString(bool value)
         return "false";
 }
 
-std::string ToString(short value)
-{
-    return FormatString("%d", value);
-}
-
 std::string ToString(int value)
 {
     return FormatString("%d", value);
 }
 
-std::string ToString(long long value) 
+std::string ToString(int64_t value) 
 {
-    return FormatString("%lld", value);
+    return FormatString("%lld", (long long)value);
 }
 
-std::string ToString(unsigned short value)
+std::string ToString(uint32_t value) 
 {
     return FormatString("%u", value);
 }
 
-std::string ToString(unsigned value) 
+std::string ToString(uint64_t value)
 {
-    return FormatString("%u", value);
-}
-
-std::string ToString(unsigned long long value)
-{
-    return FormatString("%llu", value);
+    return FormatString("%llu", (uint64_t)value);
 }
 
 std::string ToString(float value)

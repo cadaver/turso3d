@@ -3,9 +3,6 @@
 #include "IntBox.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const IntBox IntBox::ZERO(0, 0, 0, 0, 0, 0);
 
 bool IntBox::FromString(const char* string)
@@ -17,15 +14,15 @@ bool IntBox::FromString(const char* string)
     char* ptr = const_cast<char*>(string);
     left = strtol(ptr, &ptr, 10);
     top = strtol(ptr, &ptr, 10);
-    near = strtol(ptr, &ptr, 10);
+    front = strtol(ptr, &ptr, 10);
     right = strtol(ptr, &ptr, 10);
     bottom = strtol(ptr, &ptr, 10);
-    far = strtol(ptr, &ptr, 10);
+    back = strtol(ptr, &ptr, 10);
 
     return true;
 }
 
 std::string IntBox::ToString() const
 {
-    return FormatString("%d %d %d %d %d %d", left, top, near, right, bottom, far);
+    return FormatString("%d %d %d %d %d %d", left, top, front, right, bottom, back);
 }

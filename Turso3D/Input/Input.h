@@ -3,11 +3,10 @@
 #pragma once
 
 #include "../Math/IntVector2.h"
-#include "../Object/Object.h"
 
 struct SDL_Window;
 
-/// Button states for keys, mouse and controller.
+/// Key or mouse button state. Pressed and released last for one frame, then become down and up.
 enum ButtonState
 {
     STATE_UP = 0,
@@ -16,117 +15,44 @@ enum ButtonState
     STATE_PRESSED
 };
 
-/// Button press or release event.
-class ButtonEvent : public Event
+/// %Input subsystem.
+namespace Input
 {
-public:
-    union
-    {
-        /// Key code.
-        unsigned keyCode;
-        /// Mouse button.
-        unsigned button;
-    };
 
-    /// Repeat flag.
-    bool repeat;
-};
+/// Initialize input. Called by Gfx::Init() after the application window has been opened.
+void Init(SDL_Window* window);
+/// Pump input events from the OS and update key and mouse states. Also begins a new UI frame. Call once per frame before reading input.
+void Update();
+/// Set mouse hiding, which enables unrestricted delta motion.
+void SetMouseRelative(bool enable);
 
-/// Text input event.
-class TextInputEvent : public Event
-{
-public:
-    /// Text in UTF8 format.
-    std::string text;
-};
+/// Return key state by SDL keycode.
+ButtonState KeyState(uint32_t keyCode);
+/// Return mouse button state by SDL button number, for example SDL_BUTTON_LEFT.
+ButtonState MouseButtonState(uint32_t num);
+/// Return whether a key went down on this frame.
+bool KeyPressed(uint32_t keyCode);
+/// Return whether a key went up on this frame.
+bool KeyReleased(uint32_t keyCode);
+/// Return whether a key is held down.
+bool KeyDown(uint32_t keyCode);
+/// Return text input received on this frame, in UTF-8.
+const std::string& TextInput();
+/// Return whether a mouse button went down on this frame.
+bool MouseButtonPressed(uint32_t button);
+/// Return whether a mouse button went up on this frame.
+bool MouseButtonReleased(uint32_t button);
+/// Return whether a mouse button is held down.
+bool MouseButtonDown(uint32_t button);
+/// Return accumulated mouse motion in pixels on this frame.
+const IntVector2& MouseMove();
+/// Return accumulated mouse wheel motion on this frame.
+const IntVector2& MouseWheel();
 
-/// Delta motion event.
-class MovementEvent : public Event
-{
-public:
-    /// Delta movement since last event.
-    IntVector2 delta;
-};
+bool IsMouseRelative();
+/// Return whether the application window has input focus.
+bool HasFocus();
+/// Return whether the window close was requested on this frame.
+bool ShouldExit();
 
-/// %Input collection subsystem.
-class Input : public Object
-{
-    OBJECT(Input);
-
-public:
-    /// Construct and register subsystem. Requires an OS-level window.
-    Input(SDL_Window* window);
-    /// Destruct.
-    ~Input();
-
-    /// Poll OS input events from the window.
-    void Update();
-   
-    /// Return state of a key.
-    ButtonState KeyState(unsigned keyCode) const;
-    /// Return state of a mouse button.
-    ButtonState MouseButtonState(unsigned num) const;
-    /// Return whether key was pressed this frame.
-    bool KeyPressed(unsigned keyCode) const { return KeyState(keyCode) == STATE_PRESSED; }
-    /// Return whether key was released this frame.
-    bool KeyReleased(unsigned keyCode) const { return KeyState(keyCode) == STATE_RELEASED; }
-    /// Return whether key was pressed or held down this frame.
-    bool KeyDown(unsigned keyCode) const { ButtonState state = KeyState(keyCode); return state >= STATE_DOWN; }
-    /// Return text input since last frame.
-    const std::string& TextInput() const { return textInput; }
-    /// Return whether mouse button was pressed this frame.
-    bool MouseButtonPressed(unsigned button) const { return MouseButtonState(button) == STATE_PRESSED; }
-    /// Return whether key was released this frame.
-    bool MouseButtonReleased(unsigned button) const { return MouseButtonState(button) == STATE_RELEASED; }
-    /// Return whether key was pressed or held down this frame.
-    bool MouseButtonDown(unsigned button) const { ButtonState state = MouseButtonState(button); return state >= STATE_DOWN; }
-    /// Return mouse movement since last frame.
-    const IntVector2& MouseMove() const { return mouseMove; }
-    /// Return mouse wheel scroll since last frame.
-    const IntVector2& MouseWheel() const { return mouseWheel; }
-    /// Return whether has input focus.
-    bool HasFocus() const { return focus; }
-    /// Return whether application exit was requested.
-    bool ShouldExit() const { return shouldExit; }
-    /// Return the OS-level window.
-    SDL_Window* Window() const { return window; }
-    
-    /// Text input event.
-    TextInputEvent textInputEvent;
-    /// Key press event.
-    ButtonEvent keyPressEvent;
-    /// Key release event.
-    ButtonEvent keyReleaseEvent;
-    /// Mouse button press event.
-    ButtonEvent mousePressEvent;
-    /// Mouse button release event.
-    ButtonEvent mouseReleaseEvent;
-    /// Mouse move event.
-    MovementEvent mouseMoveEvent;
-    /// Mouse wheel scroll event.
-    MovementEvent mouseWheelEvent;
-    /// Window input focus gained event.
-    Event focusGainedEvent;
-    /// Window input focus lost event.
-    Event focusLostEvent;
-    /// Exit request event.
-    Event exitRequestEvent;
-
-private:
-    /// OS-level window.
-    SDL_Window* window;
-    /// Accumulated mouse movement.
-    IntVector2 mouseMove;
-    /// Accumulated mouse wheel movement.
-    IntVector2 mouseWheel;
-    /// Accumulated text input.
-    std::string textInput;
-    /// Key states.
-    std::map<unsigned, ButtonState> keyStates;
-    /// Mouse button states.
-    std::map<unsigned, ButtonState> mouseButtonStates;
-    /// Input focus flag.
-    bool focus;
-    /// Exit request flag.
-    bool shouldExit;
-};
+}

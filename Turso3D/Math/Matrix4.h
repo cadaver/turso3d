@@ -5,35 +5,21 @@
 #include "Quaternion.h"
 #include "Vector4.h"
 
-#include <string>
+struct Matrix3x4;
 
-class Matrix3x4;
-
-/// 4x4 matrix for arbitrary linear transforms including projection.
-class Matrix4
+/// 4x4 matrix for arbitrary transforms including projection.
+struct Matrix4
 {
-public:
-    /// Matrix values.
     float m00, m01, m02, m03;
     float m10, m11, m12, m13;
     float m20, m21, m22, m23;
     float m30, m31, m32, m33;
     
-    /// Construct undefined.
+    /// Construct intentionally undefined for performance.
     Matrix4()
     {
     }
     
-    /// Copy-construct.
-    Matrix4(const Matrix4& matrix) :
-        m00(matrix.m00), m01(matrix.m01), m02(matrix.m02), m03(matrix.m03),
-        m10(matrix.m10), m11(matrix.m11), m12(matrix.m12), m13(matrix.m13),
-        m20(matrix.m20), m21(matrix.m21), m22(matrix.m22), m23(matrix.m23),
-        m30(matrix.m30), m31(matrix.m31), m32(matrix.m32), m33(matrix.m33)
-    {
-    }
-    
-    /// Copy-construct from a 3x3 matrix and set the extra elements to identity.
     Matrix4(const Matrix3& matrix) :
         m00(matrix.m00), m01(matrix.m01), m02(matrix.m02), m03(0.0f),
         m10(matrix.m10), m11(matrix.m11), m12(matrix.m12), m13(0.0f),
@@ -42,10 +28,8 @@ public:
     {
     }
 
-    /// Copy-construct from a 3x4 matrix and set the extra elements to identity.
     Matrix4(const Matrix3x4& matrix);
-    
-    // Construct from values.
+
     Matrix4(float v00, float v01, float v02, float v03,
             float v10, float v11, float v12, float v13,
             float v20, float v21, float v22, float v23,
@@ -57,7 +41,6 @@ public:
     {
     }
     
-    /// Construct from a float array.
     Matrix4(const float* data) :
         m00(data[0]), m01(data[1]), m02(data[2]), m03(data[3]),
         m10(data[4]), m11(data[5]), m12(data[6]), m13(data[7]),
@@ -66,29 +49,16 @@ public:
     {
     }
     
-    /// Construct by parsing a string.
     Matrix4(const std::string& str)
     {
         FromString(str.c_str());
     }
     
-    /// Construct by parsing a C string.
     Matrix4(const char* str)
     {
         FromString(str);
     }
-    
-    /// Assign from another matrix.
-    Matrix4& operator = (const Matrix4& rhs)
-    {
-        m00 = rhs.m00; m01 = rhs.m01; m02 = rhs.m02; m03 = rhs.m03;
-        m10 = rhs.m10; m11 = rhs.m11; m12 = rhs.m12; m13 = rhs.m13;
-        m20 = rhs.m20; m21 = rhs.m21; m22 = rhs.m22; m23 = rhs.m23;
-        m30 = rhs.m30; m31 = rhs.m31; m32 = rhs.m32; m33 = rhs.m33;
-        return *this;
-    }
-    
-    /// Assign from a 3x3 matrix. Set the extra elements to identity.
+
     Matrix4& operator = (const Matrix3& rhs)
     {
         m00 = rhs.m00; m01 = rhs.m01; m02 = rhs.m02; m03 = 0.0f;
@@ -97,8 +67,7 @@ public:
         m30 = 0.0f; m31 = 0.0f; m32 = 0.0f; m33 = 1.0f;
         return *this;
     }
-    
-    /// Test for equality with another matrix without epsilon.
+
     bool operator == (const Matrix4& rhs) const
     {
         const float* leftData = Data();
@@ -113,10 +82,8 @@ public:
         return true;
     }
     
-    /// Test for inequality with another matrix without epsilon.
     bool operator != (const Matrix4& rhs) const { return !(*this == rhs); }
-    
-    /// Multiply a Vector3 which is assumed to represent position.
+
     Vector3 operator * (const Vector3& rhs) const
     {
         float invW = 1.0f / (m30 * rhs.x + m31 * rhs.y + m32 * rhs.z + m33);
@@ -128,7 +95,6 @@ public:
         );
     }
     
-    /// Multiply a Vector4.
     Vector4 operator * (const Vector4& rhs) const
     {
         return Vector4(
@@ -139,7 +105,6 @@ public:
         );
     }
     
-    /// Add a matrix.
     Matrix4 operator + (const Matrix4& rhs) const
     {
         return Matrix4(
@@ -150,7 +115,6 @@ public:
         );
     }
     
-    /// Subtract a matrix.
     Matrix4 operator - (const Matrix4& rhs) const
     {
         return Matrix4(
@@ -161,7 +125,6 @@ public:
         );
     }
     
-    /// Multiply with a scalar.
     Matrix4 operator * (float rhs) const
     {
         return Matrix4(
@@ -172,7 +135,6 @@ public:
         );
     }
     
-    /// Multiply a matrix.
     Matrix4 operator * (const Matrix4& rhs) const
     {
         return Matrix4(
@@ -195,7 +157,6 @@ public:
         );
     }
     
-    /// Set translation elements.
     void SetTranslation(const Vector3& translation)
     {
         m03 = translation.x;
@@ -203,7 +164,7 @@ public:
         m23 = translation.z;
     }
     
-    /// Set rotation elements from a 3x3 matrix.
+    /// Set the 3x3 rotation part, overwriting any scale.
     void SetRotation(const Matrix3& rotation)
     {
         m00 = rotation.m00; m01 = rotation.m01; m02 = rotation.m02;
@@ -211,7 +172,7 @@ public:
         m20 = rotation.m20; m21 = rotation.m21; m22 = rotation.m22;
     }
     
-    // Set scaling elements.
+    /// Set the diagonal scale elements. Only meaningful when there is no rotation, as rotation elements are overwritten.
     void SetScale(const Vector3& scale)
     {
         m00 = scale.x;
@@ -219,7 +180,7 @@ public:
         m22 = scale.z;
     }
     
-    // Set uniform scaling elements.
+    /// Set the diagonal scale elements uniformly. Only meaningful when there is no rotation, as rotation elements are overwritten.
     void SetScale(float scale)
     {
         m00 = scale;
@@ -227,12 +188,10 @@ public:
         m22 = scale;
     }
     
-    /// Parse from a string. Return true on success.
     bool FromString(const std::string& str) { return FromString(str.c_str()); }
-    /// Parse from a C string. Return true on success.
     bool FromString(const char* string);
-    
-    /// Return the combined rotation and scaling matrix.
+
+    /// Return the upper-left 3x3 part, including scale.
     Matrix3 ToMatrix3() const
     {
         return Matrix3(
@@ -242,7 +201,7 @@ public:
         );
     }
     
-    /// Return the rotation matrix with scaling removed.
+    /// Return the rotation part with scale removed.
     Matrix3 RotationMatrix() const
     {
         Vector3 invScale(
@@ -254,7 +213,6 @@ public:
         return ToMatrix3().Scaled(invScale);
     }
     
-    /// Return the translation part.
     Vector3 Translation() const
     {
         return Vector3(
@@ -264,10 +222,9 @@ public:
         );
     }
     
-    /// Return the rotation part.
     Quaternion Rotation() const { return Quaternion(RotationMatrix()); }
-    
-    /// Return the scaling part.
+
+    /// Return scale as the lengths of the basis vectors.
     Vector3 Scale() const
     {
         return Vector3(
@@ -277,7 +234,6 @@ public:
         );
     }
     
-    /// Return transpose.
     Matrix4 Transpose() const
     {
         return Matrix4(
@@ -288,7 +244,6 @@ public:
         );
     }
     
-    /// Test for equality with another matrix with epsilon.
     bool Equals(const Matrix4& rhs, float epsilon = M_EPSILON) const
     {
         const float* leftData = Data();
@@ -303,7 +258,7 @@ public:
         return true;
     }
     
-    /// Return decomposition to translation, rotation and scale.
+    /// Decompose into translation, rotation and scale. Assumes the matrix contains no shear.
     void Decompose(Vector3& translation, Quaternion& rotation, Vector3& scale) const
     {
         translation.x = m03;
@@ -318,7 +273,6 @@ public:
         rotation = Quaternion(ToMatrix3().Scaled(invScale));
     }
 
-    /// Return inverse.
     Matrix4 Inverse() const
     {
         float v0 = m20 * m31 - m21 * m30;
@@ -377,16 +331,11 @@ public:
         );
     }
 
-    /// Return float data.
     const float* Data() const { return &m00; }
-    /// Return as string.
     std::string ToString() const;
     
-    /// Zero matrix.
     static const Matrix4 ZERO;
-    /// Identity matrix.
     static const Matrix4 IDENTITY;
 };
 
-/// Multiply a 4x4 matrix with a scalar
 inline Matrix4 operator * (float lhs, const Matrix4& rhs) { return rhs * lhs; }

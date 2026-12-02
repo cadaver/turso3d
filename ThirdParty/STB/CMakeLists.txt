@@ -1,4 +1,6 @@
 set (TARGET_NAME STB)
 
-add_library (${TARGET_NAME} INTERFACE)
-target_include_directories(${TARGET_NAME} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+file (GLOB SOURCE_FILES *.h *.c)
+
+add_library (${TARGET_NAME} ${SOURCE_FILES})
+target_include_directories(${TARGET_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

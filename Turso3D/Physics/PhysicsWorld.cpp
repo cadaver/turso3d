@@ -7,9 +7,10 @@
 #include "../IO/Log.h"
 #include "../Math/Ray.h"
 #include "../Math/Sphere.h"
-#include "../Renderer/DebugRenderer.h"
-#include "../Renderer/GeometryNode.h"
-#include "../Renderer/Model.h"
+#include "../Render/DebugRenderer.h"
+#include "../Render/Drawable.h"
+#include "../Render/Model.h"
+#include "../Scene/Node.h"
 #include "../Scene/Scene.h"
 
 #include <Jolt/RegisterTypes.h>
@@ -40,72 +41,68 @@
 #include <cstdio>
 #include <tracy/Tracy.hpp>
 
-static const unsigned MAX_BODIES = 65536;
-static const unsigned NUM_BODY_MUTEXES = 0; // Autodetect
-static const unsigned MAX_BODY_PAIRS = 65536;
-static const unsigned MAX_CONTACT_CONSTRAINTS = 16384;
-static const unsigned TEMP_ALLOCATOR_SIZE = 16 * 1024 * 1024;
-static const unsigned OPTIMIZE_BROADPHASE_THRESHOLD = 256;
+static const size_t MAX_BODIES = 65536;
+static const size_t NUM_BODY_MUTEXES = 0; // Autodetect
+static const size_t MAX_BODY_PAIRS = 65536;
+static const size_t MAX_CONTACT_CONSTRAINTS = 16384;
+static const size_t TEMP_ALLOCATOR_SIZE = 16 * 1024 * 1024;
+static const size_t OPTIMIZE_BROADPHASE_THRESHOLD = 256;
 static const float MAX_RAY_LENGTH_MARGIN = 1.0f;
 
 static const Vector3 DEFAULT_GRAVITY(0.0f, -9.81f, 0.0f);
-static const int DEFAULT_MAX_STEPS = 5;
 static const float DEFAULT_TIMESTEP = 1.0f / 60.0f;
 
-/// Task for applying simulation transforms back to the rigid body scene nodes.
-struct ApplyTransformsTask : public Task
+static void JoltTrace(const char* format, ...)
 {
-    ApplyTransformsTask(PhysicsWorld* world_) :
-        world(world_)
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(buffer, sizeof buffer, format, args);
+    va_end(args);
+
+    LOGINFO(std::string("Jolt: ") + buffer);
+}
+
+#ifdef JPH_ENABLE_ASSERTS
+static bool JoltAssertFailed(const char* expression, const char* message, const char* file, JPH::uint line)
+{
+    LOGERRORF("Jolt assert failed: %s:%u: (%s) %s", file, line, expression, message ? message : "");
+    // Break into the debugger
+    return true;
+}
+#endif
+
+/// Static Jolt initialization on startup.
+struct JoltInitializer
+{
+    JoltInitializer()
     {
+        // Register Jolt globals
+        JPH::RegisterDefaultAllocator();
+        JPH::Trace = JoltTrace;
+        JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = JoltAssertFailed;)
+            JPH::Factory::sInstance = new JPH::Factory();
+        JPH::RegisterTypes();
     }
 
-    void Complete(unsigned /*threadIndex*/)
+    ~JoltInitializer()
     {
-        ZoneScopedN("ApplyTransforms");
-
-        JPH::BodyInterface& bodyInterface = world->JoltBodyInterface();
-        float t = Clamp(world->timeAccumulator / world->timeStep, 0.0f, 1.0f);
-
-        for (size_t i = start; i < end; ++i)
-        {
-            RigidBody* rigidBody = world->interpolatedBodies[i];
-            JPH::BodyID id = rigidBody->body->GetID();
-
-            JPH::RVec3 joltPosition;
-            JPH::Quat joltRotation;
-            bodyInterface.GetPositionAndRotation(id, joltPosition, joltRotation);
-            Vector3 position = ToVector3(joltPosition);
-            Quaternion rotation = ToQuaternion(joltRotation);
-
-            bool active = rigidBody->body->IsActive();
-            // If the body went to sleep, snap to the final position and stop interpolating it
-            if (!active)
-            {
-                rigidBody->prevPosition = position;
-                rigidBody->prevRotation = rotation;
-            }
-
-            rigidBody->ApplyTransform(rigidBody->prevPosition.Lerp(position, t), rigidBody->prevRotation.Slerp(rotation, t));
-        }
+        // Unregister Jolt globals
+        JPH::UnregisterTypes();
+        delete JPH::Factory::sInstance;
+        JPH::Factory::sInstance = nullptr;
     }
-
-    PhysicsWorld* world;
-    size_t start;
-    size_t end;
 };
 
-/// Group filter that implements rigid body collision layer and mask filtering. The group ID holds the layer bits and the subgroup ID the mask bits.
+/// Jolt collision group filter.
 class CollisionLayerFilter : public JPH::GroupFilter
 {
 public:
-    /// Construct. The filter is a static object, so mark it as embedded to prevent deletion through refcounting.
     CollisionLayerFilter()
     {
         SetEmbedded();
     }
 
-    /// Return whether two bodies can collide.
     bool CanCollide(const JPH::CollisionGroup& group1, const JPH::CollisionGroup& group2) const override
     {
         return (group1.GetGroupID() & group2.GetSubGroupID()) != 0 && (group2.GetGroupID() & group1.GetSubGroupID()) != 0;
@@ -114,66 +111,68 @@ public:
 
 static CollisionLayerFilter collisionLayerFilter;
 
-/// Body filter for queries that accepts rigid bodies whose collision layer matches the mask.
+/// Jolt collision per-body mask filter.
 class CollisionMaskBodyFilter : public JPH::BodyFilter
 {
 public:
-    /// Construct.
-    CollisionMaskBodyFilter(unsigned collisionMask_) :
+    CollisionMaskBodyFilter(uint32_t collisionMask_) :
         collisionMask(collisionMask_)
     {
     }
 
-    /// Return whether to accept a body.
     bool ShouldCollideLocked(const JPH::Body& body) const override
     {
         return (body.GetCollisionGroup().GetGroupID() & collisionMask) != 0;
     }
 
-    /// Collision mask.
-    unsigned collisionMask;
+    uint32_t collisionMask;
 };
 
-/// Contact reported by Jolt during the simulation step.
+/// Contact between two rigid bodies.
 struct ContactRecord
 {
-    /// First rigid body.
     RigidBody* body1;
-    /// Second rigid body.
     RigidBody* body2;
-    /// World-space contact position.
     Vector3 position;
-    /// World-space contact normal, pointing from the first body towards the second.
     Vector3 normal;
-    /// Body pair key.
     JPH::uint64 pairKey;
-    /// Whether the contact is new.
     bool isNew;
 };
 
-/// Jolt contact listener which buffers contacts per WorkQueue thread during the simulation step, so that no locking is needed.
+/// Jolt rigid body contact validator and recorder.
 class PhysicsContactListener : public JPH::ContactListener
 {
 public:
-    /// Construct with number of threads.
-    PhysicsContactListener(unsigned numThreads) :
+    PhysicsContactListener(uint32_t numThreads) :
         threadRecords(numThreads)
     {
     }
 
-    /// Handle a new contact.
+    JPH::ValidateResult OnContactValidate(const JPH::Body& body1, const JPH::Body& body2, JPH::RVec3Arg, const JPH::CollideShapeResult&) override
+    {
+        // Reject collision between bodies connected with a non-colliding constraint. The list is not modified during simulation, so reading is thread-safe
+        RigidBody* rigidBody1 = reinterpret_cast<RigidBody*>((uintptr_t)body1.GetUserData());
+        if (rigidBody1 && !rigidBody1->noCollideBodies.empty())
+        {
+            RigidBody* rigidBody2 = reinterpret_cast<RigidBody*>((uintptr_t)body2.GetUserData());
+            const std::vector<RigidBody*>& noCollideBodies = rigidBody1->noCollideBodies;
+            if (std::find(noCollideBodies.begin(), noCollideBodies.end(), rigidBody2) != noCollideBodies.end())
+                return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+        }
+
+        return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
+
     void OnContactAdded(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold, JPH::ContactSettings&) override
     {
         AddRecord(body1, body2, manifold, true);
     }
 
-    /// Handle a contact persisting from the previous step.
     void OnContactPersisted(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold, JPH::ContactSettings&) override
     {
         AddRecord(body1, body2, manifold, false);
     }
 
-    /// Return a key for a body pair, independent of the order.
     static JPH::uint64 PairKey(const JPH::BodyID& id1, const JPH::BodyID& id2)
     {
         JPH::uint64 a = id1.GetIndexAndSequenceNumber();
@@ -181,15 +180,11 @@ public:
         return a < b ? (a << 32) | b : (b << 32) | a;
     }
 
-    /// Contact records per thread.
     std::vector<std::vector<ContactRecord> > threadRecords;
-    /// Sorted body pair keys that were in contact during the previous step. Read-only during the step.
     std::vector<JPH::uint64> prevPairs;
-    /// Body pair keys collected during the current step.
     std::vector<JPH::uint64> currentPairs;
 
 private:
-    /// Buffer a contact.
     void AddRecord(const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold, bool added)
     {
         RigidBody* rigidBody1 = reinterpret_cast<RigidBody*>((uintptr_t)body1.GetUserData());
@@ -197,7 +192,7 @@ private:
         if (!rigidBody1 || !rigidBody2)
             return;
 
-        unsigned threadIndex = WorkQueue::ThreadIndex();
+        uint32_t threadIndex = Tasks::ThreadIndex();
         assert(threadIndex < threadRecords.size());
 
         ContactRecord record;
@@ -209,8 +204,8 @@ private:
         record.isNew = added && !std::binary_search(prevPairs.begin(), prevPairs.end(), record.pairKey);
 
         Vector3 position = Vector3::ZERO;
-        JPH::uint numPoints = (JPH::uint)manifold.mRelativeContactPointsOn1.size();
-        for (JPH::uint i = 0; i < numPoints; ++i)
+        uint32_t numPoints = manifold.mRelativeContactPointsOn1.size();
+        for (uint32_t i = 0; i < numPoints; ++i)
             position += 0.5f * (ToVector3(manifold.GetWorldSpaceContactPointOn1(i)) + ToVector3(manifold.GetWorldSpaceContactPointOn2(i)));
         record.position = numPoints ? position / (float)numPoints : ToVector3(manifold.mBaseOffset);
         record.normal = ToVector3(manifold.mWorldSpaceNormal);
@@ -219,13 +214,11 @@ private:
     }
 };
 
-/// Cached Jolt shapes created from models.
+/// %Cache for Jolt triangle and convex shapes constructed from models.
 struct ModelShapeCache
 {
-    /// Search key.
     struct Key
     {
-        /// Construct from values.
         Key(Model* model_, int lodLevel_, bool convex_) :
             model(model_),
             lodLevel(lodLevel_),
@@ -233,11 +226,8 @@ struct ModelShapeCache
         {
         }
 
-        /// Model resource.
         Model* model;
-        /// Lod level, 0 being most accurate.
         int lodLevel;
-        /// Whether to use a convex shape.
         bool convex;
 
         bool operator < (const Key& rhs) const
@@ -246,12 +236,9 @@ struct ModelShapeCache
         }
     };
 
-    /// Cache entry.
     struct Entry
     {
-        /// Weak pointer to model to detect its possible destruction.
         WeakPtr<Model> model;
-        /// Jolt shape.
         JPH::Ref<JPH::Shape> shape;
     };
 
@@ -260,62 +247,73 @@ struct ModelShapeCache
 };
 
 #ifdef JPH_DEBUG_RENDERER
-/// Jolt debug renderer that outputs lines to the Turso3D debug renderer.
+/// Jolt debug renderer.
 class JoltDebugRenderer : public JPH::DebugRendererSimple
 {
 public:
-    /// Draw a line.
     void DrawLine(JPH::RVec3Arg from, JPH::RVec3Arg to, JPH::ColorArg color) override
     {
         if (debug)
             debug->AddLine(ToVector3(from), ToVector3(to), color.GetUInt32());
     }
 
-    /// Draw text. Not supported.
+    void DrawWireTriangle(JPH::RVec3Arg v0, JPH::RVec3Arg v1, JPH::RVec3Arg v2, JPH::ColorArg color) override
+    {
+        if (debug)
+            debug->AddTriangle(ToVector3(v0), ToVector3(v1), ToVector3(v2), color.GetUInt32());
+    }
+
     void DrawText3D(JPH::RVec3Arg, const std::string_view&, JPH::ColorArg, float) override
     {
     }
 
-    /// Current Turso3D debug renderer.
     ::DebugRenderer* debug = nullptr;
 };
 
-/// Body draw filter that culls bodies outside the debug renderer's view frustum.
+/// Jolt filter for debug rendering.
 class JoltBodyDrawFilter : public JPH::BodyDrawFilter
 {
 public:
-    /// Construct.
-    JoltBodyDrawFilter(::DebugRenderer* debug_) :
+    JoltBodyDrawFilter(DebugRenderer* debug_) :
         debug(debug_)
     {
     }
 
-    /// Return whether should draw a body.
     bool ShouldDraw(const JPH::Body& body) const override
     {
         return debug->IsInside(ToBoundingBox(body.GetWorldSpaceBounds()));
     }
 
-    /// Turso3D debug renderer.
     ::DebugRenderer* debug;
 };
 #endif
 
-static inline unsigned ReadIndex(const unsigned char* indexData, size_t indexSize, size_t index)
+/// %Task for applying interpolated rigid body transforms to their scene nodes.
+struct ApplyTransformsTask : public Task
 {
-    return indexSize == sizeof(unsigned) ? reinterpret_cast<const unsigned*>(indexData)[index] : reinterpret_cast<const unsigned short*>(indexData)[index];
+    void Run(uint32_t threadIndex);
+
+    PhysicsWorld* world;
+    RigidBody** start;
+    RigidBody** end;
+};
+
+static inline uint32_t ReadIndex(const uint8_t* indexData, size_t indexSize, size_t index)
+{
+    return indexSize == sizeof(uint32_t) ? reinterpret_cast<const uint32_t*>(indexData)[index] : reinterpret_cast<const uint16_t*>(indexData)[index];
 }
 
 PhysicsWorld::PhysicsWorld() :
+    scene(nullptr),
     gravity(DEFAULT_GRAVITY),
     timeStep(DEFAULT_TIMESTEP),
-    maxSteps(DEFAULT_MAX_STEPS),
     timeAccumulator(0.0f),
     numBodiesAddedSinceOptimize(0),
     lastUpdateSteps(0),
-    inApplyTransforms(false),
     modelShapes(new ModelShapeCache())
 {
+    static JoltInitializer joltInitializer;
+
     jobSystem = new JoltJobSystem();
     tempAllocator = new JPH::TempAllocatorImplWithMallocFallback(TEMP_ALLOCATOR_SIZE);
 
@@ -333,9 +331,7 @@ PhysicsWorld::PhysicsWorld() :
     physicsSystem->Init(MAX_BODIES, NUM_BODY_MUTEXES, MAX_BODY_PAIRS, MAX_CONTACT_CONSTRAINTS, *broadPhaseLayerInterface, *objectVsBroadPhaseLayerFilter, *objectLayerPairFilter);
     physicsSystem->SetGravity(ToJolt(gravity));
 
-    workQueue = Subsystem<WorkQueue>();
-
-    contactListener = new PhysicsContactListener(workQueue->NumThreads());
+    contactListener = new PhysicsContactListener(Tasks::NumThreads());
     physicsSystem->SetContactListener(contactListener);
 }
 
@@ -347,27 +343,26 @@ PhysicsWorld::~PhysicsWorld()
     modelShapes.Reset();
 }
 
-void PhysicsWorld::RegisterObject()
+void PhysicsWorld::Register()
 {
-    // Register physics world allocator with small initial capacity with the assumption that we don't create many of them
-    RegisterFactory<PhysicsWorld>(1);
-    RegisterDerivedType<PhysicsWorld, Node>();
-    CopyBaseAttributes<PhysicsWorld, Node>();
+    // Register allocator with small initial capacity with the assumption that we don't create many of them
+    RegisterType<PhysicsWorld, 1>();
     RegisterRefAttribute("gravity", &PhysicsWorld::Gravity, &PhysicsWorld::SetGravity, DEFAULT_GRAVITY);
-    RegisterAttribute("timestep", &PhysicsWorld::TimeStep, &PhysicsWorld::SetTimeStep, DEFAULT_TIMESTEP);
-    RegisterAttribute("maxSteps", &PhysicsWorld::MaxSteps, &PhysicsWorld::SetMaxSteps, DEFAULT_MAX_STEPS);
+    RegisterAttribute("timeStep", &PhysicsWorld::TimeStep, &PhysicsWorld::SetTimeStep, DEFAULT_TIMESTEP);
+}
+
+void PhysicsWorld::SetScene(Scene* scene_)
+{
+    assert(scene_);
+    scene = scene_;
 }
 
 void PhysicsWorld::Update(float deltaTime)
 {
     ZoneScoped;
 
-    ProcessTransformUpdates();
-
+    // Max deltatime is clamped in Scene::Update()
     timeAccumulator += deltaTime;
-    // Clamp the accumulated time to prevent a "spiral of death" if the simulation can not keep up
-    if (timeAccumulator > timeStep * maxSteps)
-        timeAccumulator = timeStep * maxSteps;
 
     bool stepped = false;
     lastUpdateSteps = 0;
@@ -387,9 +382,9 @@ void PhysicsWorld::Update(float deltaTime)
             numBodiesAddedSinceOptimize = 0;
         }
 
-        JPH::EPhysicsUpdateError error = physicsSystem->Update(timeStep, 1, tempAllocator, jobSystem);
+        JPH::EPhysicsUpdateError error = physicsSystem->Update(timeStep, 1, tempAllocator.Get(), jobSystem.Get());
         if (error != JPH::EPhysicsUpdateError::None)
-            LOGWARNINGF("Physics update error %u", (unsigned)error);
+            LOGWARNINGF("Physics update error %u", (uint32_t)error);
 
         ProcessContacts();
 
@@ -401,42 +396,38 @@ void PhysicsWorld::Update(float deltaTime)
     // Bodies may have been woken up during the step, mark them for interpolation without changing the previous transforms
     if (stepped)
         StorePreviousTransforms(false);
-}
-
-void PhysicsWorld::ApplyTransforms()
-{
-    ZoneScoped;
-
-    inApplyTransforms = true;
 
     size_t taskIdx = 0;
-    size_t bodiesPerTask = Max((size_t)16, interpolatedBodies.size() / workQueue->NumThreads());
+    size_t numBodies = interpolatedBodies.size();
+    size_t bodiesPerTask = Max((size_t)16, numBodies / Tasks::NumThreads());
 
-    for (size_t start = 0; start < interpolatedBodies.size(); start += bodiesPerTask)
+    for (size_t start = 0; start < numBodies; start += bodiesPerTask)
     {
-        size_t end = start + bodiesPerTask;
-        if (end > interpolatedBodies.size())
-            end = interpolatedBodies.size();
-        if (applyTransformsTasks.size() <= taskIdx)
-            applyTransformsTasks.push_back(new ApplyTransformsTask(this));
-
-        applyTransformsTasks[taskIdx]->start = start;
-        applyTransformsTasks[taskIdx]->end = end;
-        ++taskIdx;
+        size_t end = Min(start + bodiesPerTask, numBodies);
+        ApplyTransformsTask* task = GetFreeTask(applyTransformsTasks, taskIdx++);
+        task->world = this;
+        task->start = interpolatedBodies.data() + start;
+        task->end = interpolatedBodies.data() + end;
     }
     
     if (taskIdx > 0)
     {
-        workQueue->QueueTasks(taskIdx, reinterpret_cast<Task**>(&applyTransformsTasks[0]));
-        workQueue->Complete();
+        pendingApplyTransformsTasks.store(taskIdx);
+        Tasks::Queue(taskIdx, reinterpret_cast<Task**>(applyTransformsTasks.data()));
+        while (pendingApplyTransformsTasks.load() > 0)
+            Tasks::CompleteOne();
     }
 
-    inApplyTransforms = false;
-
-    // Single-threaded poststep: remove bodies which no longer need to interpolate
+    // Single-threaded poststep: update parented rigidbodies, remove bodies which no longer need to interpolate
+    float t = Clamp(timeAccumulator / timeStep, 0.0f, 1.0f);
+    JPH::BodyInterface& bodyInterface = JoltBodyInterface();
     for (size_t i = 0; i < interpolatedBodies.size();)
     {
         RigidBody* rigidBody = interpolatedBodies[i];
+        // TODO: order may not necessarily be right
+        if (scene->localTransforms[rigidBody->Id()].parentId)
+            rigidBody->InterpolateAndApplyTransform(bodyInterface, t);
+
         bool active = rigidBody->body->IsActive();
         if (active)
             ++i;
@@ -460,18 +451,11 @@ void PhysicsWorld::SetTimeStep(float timeStep_)
     timeStep = Max(timeStep_, M_EPSILON);
 }
 
-void PhysicsWorld::SetMaxSteps(int maxSteps_)
-{
-    maxSteps = Max(maxSteps_, 1);
-}
-
-void PhysicsWorld::Raycast(std::vector<PhysicsRaycastResult>& result, const Ray& ray, float maxDistance, unsigned collisionMask) const
+void PhysicsWorld::Raycast(std::vector<PhysicsRaycastResult>& result, const Ray& ray, float maxDistance, uint32_t collisionMask) const
 {
     ZoneScoped;
 
     result.clear();
-
-    const_cast<PhysicsWorld*>(this)->ProcessTransformUpdates();
 
     // Limit the ray length to the extent of the physics world to avoid overflow with infinite distance
     JPH::AABox bounds = physicsSystem->GetBroadPhaseQuery().GetBounds();
@@ -510,7 +494,7 @@ void PhysicsWorld::Raycast(std::vector<PhysicsRaycastResult>& result, const Ray&
     }
 }
 
-PhysicsRaycastResult PhysicsWorld::RaycastSingle(const Ray& ray, float maxDistance, unsigned collisionMask) const
+PhysicsRaycastResult PhysicsWorld::RaycastSingle(const Ray& ray, float maxDistance, uint32_t collisionMask) const
 {
     ZoneScoped;
 
@@ -519,8 +503,6 @@ PhysicsRaycastResult PhysicsWorld::RaycastSingle(const Ray& ray, float maxDistan
     res.position = Vector3::ZERO;
     res.normal = Vector3::ZERO;
     res.distance = M_MAX_FLOAT;
-
-    const_cast<PhysicsWorld*>(this)->ProcessTransformUpdates();
 
     JPH::AABox bounds = physicsSystem->GetBroadPhaseQuery().GetBounds();
     if (!bounds.IsValid())
@@ -552,7 +534,7 @@ PhysicsRaycastResult PhysicsWorld::RaycastSingle(const Ray& ray, float maxDistan
     return res;
 }
 
-void PhysicsWorld::SphereQuery(std::vector<RigidBody*>& result, const Sphere& sphere, unsigned collisionMask)
+void PhysicsWorld::SphereQuery(std::vector<RigidBody*>& result, const Sphere& sphere, uint32_t collisionMask)
 {
     ZoneScoped;
 
@@ -560,8 +542,6 @@ void PhysicsWorld::SphereQuery(std::vector<RigidBody*>& result, const Sphere& sp
 
     if (sphere.radius <= 0.0f)
         return;
-
-    ProcessTransformUpdates();
 
     JPH::SphereShape sphereShape(sphere.radius);
     sphereShape.SetEmbedded();
@@ -586,7 +566,7 @@ void PhysicsWorld::SphereQuery(std::vector<RigidBody*>& result, const Sphere& sp
     }
 }
 
-void PhysicsWorld::OnRenderDebug(DebugRenderer* debug)
+void PhysicsWorld::RenderDebug(DebugRenderer* debug)
 {
 #ifdef JPH_DEBUG_RENDERER
     ZoneScoped;
@@ -594,8 +574,9 @@ void PhysicsWorld::OnRenderDebug(DebugRenderer* debug)
     if (!debug)
         return;
 
-    static AutoPtr<JoltDebugRenderer> joltDebugRenderer = new JoltDebugRenderer();
+    static AutoPtr<JoltDebugRenderer> joltDebugRenderer(new JoltDebugRenderer());
     joltDebugRenderer->debug = debug;
+    joltDebugRenderer->SetCameraPos(ToJolt(debug->WorldPosition()));
 
     JPH::BodyManager::DrawSettings settings;
     settings.mDrawShape = true;
@@ -603,8 +584,6 @@ void PhysicsWorld::OnRenderDebug(DebugRenderer* debug)
     JoltBodyDrawFilter filter(debug);
 
     physicsSystem->DrawBodies(settings, joltDebugRenderer, &filter);
-
-    joltDebugRenderer->debug = nullptr;
 #else
     (void)debug;
 #endif
@@ -617,7 +596,6 @@ void PhysicsWorld::AddRigidBody(RigidBody* rigidBody)
 
     rigidBodies.push_back(rigidBody);
     rigidBody->world = this;
-    rigidBody->CreateBody();
 }
 
 void PhysicsWorld::RemoveRigidBody(RigidBody* rigidBody)
@@ -646,20 +624,10 @@ void PhysicsWorld::RemoveAllRigidBodies()
     }
 
     rigidBodies.clear();
-    transformUpdates.clear();
     kinematicMoves.clear();
     interpolatedBodies.clear();
     bodiesWithContacts.clear();
     contactListener->prevPairs.clear();
-}
-
-void PhysicsWorld::QueueTransformUpdate(RigidBody* rigidBody)
-{
-    if (!rigidBody->transformUpdateQueued)
-    {
-        rigidBody->transformUpdateQueued = true;
-        transformUpdates.push_back(rigidBody);
-    }
 }
 
 void PhysicsWorld::QueueKinematicMove(RigidBody* rigidBody)
@@ -673,11 +641,6 @@ void PhysicsWorld::QueueKinematicMove(RigidBody* rigidBody)
 
 void PhysicsWorld::RemoveFromQueues(RigidBody* rigidBody)
 {
-    if (rigidBody->transformUpdateQueued)
-    {
-        transformUpdates.erase(std::find(transformUpdates.begin(), transformUpdates.end(), rigidBody));
-        rigidBody->transformUpdateQueued = false;
-    }
     if (rigidBody->kinematicMoveQueued)
     {
         kinematicMoves.erase(std::find(kinematicMoves.begin(), kinematicMoves.end(), rigidBody));
@@ -687,23 +650,6 @@ void PhysicsWorld::RemoveFromQueues(RigidBody* rigidBody)
     {
         interpolatedBodies.erase(std::find(interpolatedBodies.begin(), interpolatedBodies.end(), rigidBody));
         rigidBody->interpolated = false;
-    }
-}
-
-void PhysicsWorld::ProcessTransformUpdates()
-{
-    if (transformUpdates.empty())
-        return;
-
-    // Applying the transform may recreate the body, so swap the queue first
-    std::vector<RigidBody*> updates;
-    updates.swap(transformUpdates);
-
-    for (auto it = updates.begin(); it != updates.end(); ++it)
-    {
-        RigidBody* rigidBody = *it;
-        rigidBody->transformUpdateQueued = false;
-        rigidBody->ApplyNodeTransform();
     }
 }
 
@@ -750,8 +696,8 @@ void PhysicsWorld::MoveKinematicBodies()
     {
         RigidBody* rigidBody = kinematicMoves[i];
         JPH::BodyID id = rigidBody->body->GetID();
-        Vector3 position = rigidBody->WorldPosition();
-        Quaternion rotation = rigidBody->WorldRotation();
+        Vector3 position = rigidBody->GetNode()->WorldPosition();
+        Quaternion rotation = rigidBody->GetNode()->WorldRotation();
 
         bodyInterface.MoveKinematic(id, ToJoltR(position), ToJolt(rotation), timeStep);
 
@@ -913,9 +859,9 @@ JPH::Shape* PhysicsWorld::ModelShape(Model* model, int lodLevel, bool convex)
     {
         JPH::Array<JPH::Vec3> points;
 
-        for (size_t i = 0; i < model->NumGeometries(); ++i)
+        for (uint32_t i = 0; i < model->NumGeometries(); ++i)
         {
-            const std::vector<SharedPtr<Geometry> >& lodGeometries = model->LodGeometries(i);
+            const std::vector<RefPtr<Geometry> >& lodGeometries = model->LodGeometries(i);
             if (lodGeometries.empty())
                 continue;
 
@@ -924,9 +870,9 @@ JPH::Shape* PhysicsWorld::ModelShape(Model* model, int lodLevel, bool convex)
                 continue;
 
             // Use each referenced vertex only once
-            std::vector<unsigned> indices;
+            std::vector<uint32_t> indices;
             indices.reserve(geom->drawCount);
-            for (size_t j = 0; j < geom->drawCount; ++j)
+            for (uint32_t j = 0; j < geom->drawCount; ++j)
                 indices.push_back(ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j));
             std::sort(indices.begin(), indices.end());
             indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
@@ -949,9 +895,9 @@ JPH::Shape* PhysicsWorld::ModelShape(Model* model, int lodLevel, bool convex)
         JPH::VertexList vertices;
         JPH::IndexedTriangleList triangles;
 
-        for (size_t i = 0; i < model->NumGeometries(); ++i)
+        for (uint32_t i = 0; i < model->NumGeometries(); ++i)
         {
-            const std::vector<SharedPtr<Geometry> >& lodGeometries = model->LodGeometries(i);
+            const std::vector<RefPtr<Geometry> >& lodGeometries = model->LodGeometries(i);
             if (lodGeometries.empty())
                 continue;
 
@@ -960,19 +906,19 @@ JPH::Shape* PhysicsWorld::ModelShape(Model* model, int lodLevel, bool convex)
                 continue;
 
             // Copy only the vertex range referenced by this geometry
-            unsigned minIndex = M_MAX_UNSIGNED;
-            unsigned maxIndex = 0;
-            for (size_t j = 0; j < geom->drawCount; ++j)
+            uint32_t minIndex = M_MAX_UINT;
+            uint32_t maxIndex = 0;
+            for (uint32_t j = 0; j < geom->drawCount; ++j)
             {
-                unsigned index = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j);
+                uint32_t index = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j);
                 if (index < minIndex)
                     minIndex = index;
                 if (index > maxIndex)
                     maxIndex = index;
             }
 
-            unsigned vertexStart = (unsigned)vertices.size();
-            for (unsigned j = minIndex; j <= maxIndex; ++j)
+            uint32_t vertexStart = (uint32_t)vertices.size();
+            for (uint32_t j = minIndex; j <= maxIndex; ++j)
             {
                 const Vector3& position = geom->cpuPositionData[j];
                 vertices.push_back(JPH::Float3(position.x, position.y, position.z));
@@ -980,9 +926,9 @@ JPH::Shape* PhysicsWorld::ModelShape(Model* model, int lodLevel, bool convex)
 
             for (size_t j = 0; j + 2 < geom->drawCount; j += 3)
             {
-                unsigned i1 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j) - minIndex + vertexStart;
-                unsigned i2 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j + 1) - minIndex + vertexStart;
-                unsigned i3 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j + 2) - minIndex + vertexStart;
+                uint32_t i1 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j) - minIndex + vertexStart;
+                uint32_t i2 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j + 1) - minIndex + vertexStart;
+                uint32_t i3 = ReadIndex(geom->cpuIndexData.Get(), geom->cpuIndexSize, geom->cpuDrawStart + j + 2) - minIndex + vertexStart;
                 // Store the submesh index as triangle user data for possible later use
                 triangles.push_back(JPH::IndexedTriangle(i1, i2, i3, 0, (JPH::uint)i));
             }
@@ -1015,58 +961,23 @@ JPH::BodyInterface& PhysicsWorld::JoltBodyInterface() const
     return physicsSystem->GetBodyInterfaceNoLock();
 }
 
-static void JoltTrace(const char* format, ...)
+void ApplyTransformsTask::Run(uint32_t /*threadIndex*/)
 {
-    char buffer[1024];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(buffer, sizeof buffer, format, args);
-    va_end(args);
+    ZoneScopedN("ApplyTransforms");
 
-    LOGINFO(std::string("Jolt: ") + buffer);
-}
+    JPH::BodyInterface& bodyInterface = world->JoltBodyInterface();
+    float t = Clamp(world->timeAccumulator / world->timeStep, 0.0f, 1.0f);
 
-#ifdef JPH_ENABLE_ASSERTS
-static bool JoltAssertFailed(const char* expression, const char* message, const char* file, JPH::uint line)
-{
-    LOGERRORF("Jolt assert failed: %s:%u: (%s) %s", file, line, expression, message ? message : "");
-    // Break into the debugger
-    return true;
-}
-#endif
-
-/// \cond PRIVATE
-struct JoltInitializer
-{
-    JoltInitializer()
+    for (RigidBody** ptr = start; ptr < end; ++ptr)
     {
-        // Register Jolt globals
-        JPH::RegisterDefaultAllocator();
-        JPH::Trace = JoltTrace;
-        JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = JoltAssertFailed;)
-            JPH::Factory::sInstance = new JPH::Factory();
-        JPH::RegisterTypes();
+        RigidBody* rigidBody = *ptr;
+        // Process parented rigidbodies separately in a poststep
+        if (world->scene->localTransforms[rigidBody->Id()].parentId)
+            continue;
+
+        rigidBody->InterpolateAndApplyTransform(bodyInterface, t);
     }
 
-    ~JoltInitializer()
-    {
-        // Unregister Jolt globals
-        JPH::UnregisterTypes();
-        delete JPH::Factory::sInstance;
-        JPH::Factory::sInstance = nullptr;
-    }
-};
-/// \endcond
-
-void RegisterPhysicsLibrary()
-{
-    static bool registered = false;
-    if (registered)
-        return;
-
-    static JoltInitializer initializer;
-    RigidBody::RegisterObject();
-    PhysicsWorld::RegisterObject();
-
-    registered = true;
+    world->pendingApplyTransformsTasks.fetch_sub(1);
 }
+

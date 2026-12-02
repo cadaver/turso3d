@@ -3,9 +3,6 @@
 #include "IntRect.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const IntRect IntRect::ZERO(0, 0, 0, 0);
 
 bool IntRect::FromString(const char* string)

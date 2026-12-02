@@ -5,6 +5,11 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 # Set project name
 project (Turso3D)
 
+# Requires C++ 17
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 # Define CMake options
 include (CMakeDependentOption)
 option (TURSO3D_TRACY "Enable Tracy profiler" FALSE)
@@ -56,4 +61,4 @@ set_output_directories (${PROJECT_SOURCE_DIR}/Bin RUNTIME PDB)
 
 add_subdirectory (ThirdParty)
 add_subdirectory (Turso3D)
-add_subdirectory (Turso3DTest)
+add_subdirectory (Examples)

@@ -3,9 +3,6 @@
 #include "Quaternion.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const Quaternion Quaternion::IDENTITY(1.0f, 0.0f, 0.0f, 0.0f);
 
 void Quaternion::FromAngleAxis(float angle, const Vector3& axis)
@@ -224,7 +221,6 @@ float Quaternion::RollAngle() const
 
 Quaternion Quaternion::Slerp(Quaternion rhs, float t) const
 {
-    // Use fast approximation 
     float angle = DotProduct(rhs);
     float sign = 1.f; // Multiply by a sign of +/-1 to guarantee we rotate the shorter arc.
     if (angle < 0.f)

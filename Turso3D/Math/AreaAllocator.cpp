@@ -13,7 +13,7 @@ AreaAllocator::AreaAllocator()
 
 AreaAllocator::AreaAllocator(int width, int height, bool fastMode_)
 {
-    Reset(width, height, fastMode_);
+    Reset(width, height, 0, 0, fastMode_);
 }
 
 AreaAllocator::AreaAllocator(int width, int height, int maxWidth, int maxHeight, bool fastMode_)

@@ -3,9 +3,6 @@
 #include "IntVector2.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const IntVector2 IntVector2::ZERO(0, 0);
 
 bool IntVector2::FromString(const char* string)

@@ -2,49 +2,17 @@
 
 #pragma once
 
-#include "../Object/AutoPtr.h"
+#include "Resource.h"
+#include "../Base/AutoPtr.h"
+#include "../Gfx/GfxDefs.h"
 #include "../Math/IntVector2.h"
 #include "../Math/IntVector3.h"
-#include "Resource.h"
 
-/// Image formats.
-enum ImageFormat
-{
-    FMT_NONE = 0,
-    FMT_R8,
-    FMT_RG8,
-    FMT_RGBA8,
-    FMT_A8,
-    FMT_R16,
-    FMT_RG16,
-    FMT_RGBA16,
-    FMT_R16F,
-    FMT_RG16F,
-    FMT_RGBA16F,
-    FMT_R32F,
-    FMT_RG32F,
-    FMT_RGB32F,
-    FMT_RGBA32F,
-    FMT_R32U,
-    FMT_RG32U,
-    FMT_RGBA32U,
-    FMT_D16,
-    FMT_D32,
-    FMT_D24S8,
-    FMT_DXT1,
-    FMT_DXT3,
-    FMT_DXT5,
-    FMT_ETC1,
-    FMT_PVRTC_RGB_2BPP,
-    FMT_PVRTC_RGBA_2BPP,
-    FMT_PVRTC_RGB_4BPP,
-    FMT_PVRTC_RGBA_4BPP
-};
+class Stream;
 
-/// Description of image mip level data.
+/// Description of an image's mip level data.
 struct ImageLevel
 {
-    /// Default construct.
     ImageLevel() :
         data(nullptr),
         size(IntVector3::ZERO),
@@ -55,100 +23,81 @@ struct ImageLevel
     {
     }
 
-    /// Construct with parameters for non-compressed data.
-    ImageLevel(const IntVector2& size, ImageFormat format, const void* data);
-    /// Construct with parameters for non-compressed data.
-    ImageLevel(const IntVector3& size, ImageFormat format, const void* data);
+    /// Construct pointing to existing data, calculating the data sizes from the size and format.
+    ImageLevel(const IntVector2& size, TextureFormat format, const void* data);
+    /// Construct pointing to existing data, calculating the data sizes from the size and format.
+    ImageLevel(const IntVector3& size, TextureFormat format, const void* data);
 
-    /// Pointer to pixel data.
-    const unsigned char* data;
-    /// Level size in pixels.
+    /// Pointer to the data. Not owned.
+    const uint8_t* data;
     IntVector3 size;
     /// Total data size in bytes.
     size_t dataSize;
-    /// Slice size in bytes.
+    /// Size of one depth slice in bytes.
     size_t sliceSize;
-    /// Row size in bytes.
+    /// Size of one row in bytes. For compressed formats, a row of blocks.
     size_t rowSize;
-    /// Number of rows.
+    /// Number of rows. For compressed formats, rows of blocks.
     size_t rows;
 };
 
-/// %Image resource.
+/// CPU-based image resource, used during texture loading.
 class Image : public Resource
 {
-    OBJECT(Image);
+    OBJECT(TYPEID_IMAGE, Image);
 
 public:
-    /// Construct.
     Image();
-    /// Destruct.
-    ~Image();
 
-    /// Register object factory.
-    static void RegisterObject();
+    static void Register();
 
-    /// Load image from a stream. Return true on success.
-    bool BeginLoad(Stream& source) override;
-    /// Save the image to a stream. Regardless of original format, the image is saved as png. Compressed image data is not supported. Return true on success.
+    /// Load from a DDS, KTX or PVR file (compressed, with mip levels) or any format supported by stb_image (uncompressed, RGB converted to RGBA).
+    bool Load(Stream& src) override;
+    /// Save as PNG. Compressed images are not supported.
     bool Save(Stream& dest) override;
 
-    /// Set new image pixel dimensions and format. Setting a compressed format is not supported.
-    void SetSize(const IntVector2& newSize, ImageFormat newFormat);
-    /// Set new image pixel dimensions and format. Setting a compressed format is not supported.
-    void SetSize(const IntVector3& newSize, ImageFormat newFormat);
-    /// Set new pixel data.
-    void SetData(const unsigned char* pixelData);
+    /// Allocate uninitialized pixel data for one mip level. Compressed formats are not supported.
+    void SetSize(const IntVector2& newSize, TextureFormat newFormat);
+    /// Allocate uninitialized pixel data for one mip level. Compressed formats are not supported.
+    void SetSize(const IntVector3& newSize, TextureFormat newFormat);
+    /// Copy pixel data matching the current size and format.
+    void SetData(const uint8_t* pixelData);
 
-    /// Return image dimensions in pixels.
-    const IntVector3& Size() const { return size; }
-    /// Return image 2D dimensions in pixels.
+    IntVector3 Size() const { return size; }
     IntVector2 Size2D() const { return IntVector2(size.x, size.y); }
-    /// Return image width in pixels.
     int Width() const { return size.x; }
-    /// Return image height in pixels.
     int Height() const { return size.y; }
-    /// Return image depth in pixels.
     int Depth() const { return size.z; }
-    /// Return number of components in a pixel. Will return 0 for formats which are not 8 bits per pixel.
-    int Components() const { return components[format]; }
-    /// Return byte size of a pixel. Will return 0 for block compressed formats.
-    size_t PixelByteSize() const { return pixelByteSizes[format]; } 
-    /// Return pixel data.
-    unsigned char* Data() const { return data; }
-    /// Return the image format.
-    ImageFormat Format() const { return format; }
-    /// Return whether is a compressed image.
-    bool IsCompressed() const { return format >= FMT_DXT1; }
-    /// Return number of mip levels contained in the image data.
+    /// Return number of 8-bit color components, or 0 for other formats.
+    size_t Components() const { return components[format]; }
     size_t NumLevels() const { return numLevels; }
-    /// Calculate the next mip image with halved width and height. Supports uncompressed 8 bits per pixel images only. Return true on success.
+    /// Return bytes per pixel. 0 for compressed formats.
+    size_t PixelByteSize() const { return pixelByteSizes[format]; }
+    bool IsCompressed() const { return ::IsCompressed(format); }
+    TextureFormat Format() const { return format; }
+    /// Return pixel data of all mip levels, stored consecutively.
+    uint8_t* Data() const { return data; }
+
+    /// Return size and data pointer of a mip level.
+    ImageLevel Level(uint8_t index) const;
+    /// Generate a half-size image from this image's first level, using a box filter. Supports uncompressed 8-bit formats only.
     bool GenerateMipImage(Image& dest) const;
-    /// Return the data for a mip level. Images loaded from eg. PNG or JPG formats will only have one (index 0) level.
-    ImageLevel Level(size_t index) const;
-    /// Decompress a mip level as 8-bit RGBA. Supports compressed images only. Return true on success.
-    bool DecompressLevel(unsigned char* dest, size_t levelIndex) const;
+    /// Decompress a mip level of a compressed image to RGBA8 into the destination buffer, which must be large enough. Return false if not compressed.
+    bool DecompressLevel(uint8_t* dest, uint8_t levelIndex) const;
 
-    /// Calculate the data size of an image level.
-    static void CalculateDataSize(const IntVector3& size, ImageFormat format, ImageLevel& dest);
+    /// Calculate data, slice and row sizes for a mip level.
+    static void CalculateDataSize(const IntVector3& size, TextureFormat format, ImageLevel& dest);
 
-    /// Pixel components per format.
-    static const int components[];
-    /// Pixel byte sizes per format.
-    static const size_t pixelByteSizes[];
+    static const uint8_t components[];
+    static const uint8_t pixelByteSizes[];
 
 private:
-    /// Decode image pixel data using the stb_image library.
-    static unsigned char* DecodePixelData(Stream& source, int& width, int& height, int& depth, unsigned& components);
-    /// Free the decoded pixel data.
-    static void FreePixelData(unsigned char* pixelData);
-
-    /// Image dimensions.
     IntVector3 size;
-    /// Image format.
-    ImageFormat format;
-    /// Number of mip levels. 1 for uncompressed images.
+    TextureFormat format;
     size_t numLevels;
-    /// Image pixel data.
-    AutoArrayPtr<unsigned char> data;
+    AutoArrayPtr<uint8_t> data;
+
+    static uint8_t* DecodePixelData(Stream& src, int& width, int& height, int& depth, int& components);
+    static void FreePixelData(uint8_t* pixelData);
 };
+

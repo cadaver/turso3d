@@ -1,483 +1,753 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
+#include "Logic.h"
+#include "Node.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
-#include "../IO/Stream.h"
-#include "../Object/ObjectResolver.h"
-#include "../Resource/JSONFile.h"
-#include "Scene.h"
-
-static Allocator<NodeImpl> nodeImplAllocator;
+#include "../Render/Drawable.h"
 
 Node::Node() :
-    impl(nodeImplAllocator.Allocate()),
-    parent(nullptr),
-    flags(NF_ENABLED)
+    scene(nullptr),
+    id(0),
+    parentId(0),
+    nextSiblingId(0),
+    prevSiblingId(0),
+    firstChildId(0),
+    lastChildId(0),
+    temporary(false)
 {
-    impl->scene = nullptr;
-    impl->id = 0;
 }
 
 Node::~Node()
 {
-    RemoveAllChildren();
-    // At the time of destruction the node should not have a parent, or be in a scene
-    assert(!parent);
-    assert(!impl->scene);
+    if (scene)
+    {
+        RemoveAllComponents();
+        RemoveAllChildren();
+        SetParent(nullptr);
+        // Note: for now node arrays are never compacted until full scene clear
+        scene->freeNodeIds.insert(id);
 
-    nodeImplAllocator.Free(impl);
+        // Clear dirty bit so that no "ghost nodes" are touched in next update
+        uint64_t dirtyBit = 1ULL << (id & NODE_BIT_MASK);
+        uint32_t idx = id >> NODE_BIT_SHIFT;
+        scene->dirtyBits[idx] &= ~dirtyBit;
+    }
 }
 
-void Node::RegisterObject()
+void Node::Register()
 {
-    RegisterFactory<Node>();
+    RegisterType<Node>();
     RegisterRefAttribute("name", &Node::Name, &Node::SetName);
-    RegisterAttribute("enabled", &Node::IsEnabled, &Node::SetEnabled, true);
-    RegisterAttribute("temporary", &Node::IsTemporary, &Node::SetTemporary, false);
+    RegisterRefAttribute("position", &Node::Position, &Node::SetPosition, Vector3::ZERO);
+    RegisterRefAttribute("rotation", &Node::Rotation, &Node::SetRotation, Quaternion::IDENTITY);
+    RegisterRefAttribute("scale", &Node::Scale, &Node::SetScale, Vector3::ONE);
 }
 
 void Node::Load(Stream& source, ObjectResolver& resolver)
 {
-    // Load child nodes before own attributes to enable e.g. AnimatedModel to set bones at load time
-    size_t numChildren = source.ReadVLE();
-    children.reserve(numChildren);
+    uint32_t oldId = source.Read<uint32_t>();
+    resolver[oldId] = this;
 
+    Serializable::Load(source, resolver);
+
+    // Load children first so we can depend on them in our own components (e.g. AnimatedModel can find bones)
+    size_t numChildren = source.ReadVLE();
     for (size_t i = 0; i < numChildren; ++i)
     {
-        StringHash childType(source.Read<StringHash>());
-        unsigned childId = source.Read<unsigned>();
-        Node* child = CreateChild(childType);
-        if (child)
-        {
-            resolver.StoreObject(childId, child);
-            child->Load(source, resolver);
-        }
-        else
-        {
-            // If child is unknown type, skip all its attributes and children
-            SkipHierarchy(source);
-        }
+        Node* child = CreateChild();
+        child->Load(source, resolver);
     }
 
-    // Type and id has been read by the parent
-    Serializable::Load(source, resolver);
+    size_t numComponents = source.ReadVLE();
+    for (size_t i = 0; i < numComponents; ++i)
+    {
+        uint32_t typeId = source.ReadVLE();
+
+        Component* component = CreateComponent(typeId);
+        if (component)
+            component->Load(source, resolver);
+        else
+            Serializable::Skip(source);
+    }
 }
 
 void Node::Save(Stream& dest)
 {
-    // Write type and ID first, followed by child nodes and attributes
-    dest.Write(Type());
-    dest.Write(Id());
-    dest.WriteVLE(NumPersistentChildren());
-
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        if (!child->IsTemporary())
-            child->Save(dest);
-    }
+    dest.Write<uint32_t>(id);
 
     Serializable::Save(dest);
+
+    dest.WriteVLE((uint32_t)NumPersistentChildren());
+
+    Node* child = FirstChild();
+    while (child)
+    {
+        if (!child->IsTemporary())
+            child->Save(dest);
+        child = child->NextSibling();
+    }
+    
+    std::vector<Component*> components = Components();
+    dest.WriteVLE((uint32_t)components.size());
+
+    for (auto it = components.begin(); it != components.end(); ++it)
+    {
+        Component* component = *it;
+        dest.WriteVLE(component->TypeId());
+        component->Save(dest);
+    }
 }
 
 void Node::LoadJSON(const JSONValue& source, ObjectResolver& resolver)
 {
-    const JSONArray& childArray = source["children"].GetArray();
-    children.reserve(childArray.size());
+    uint32_t oldId = (uint32_t)source["id"].GetNumber();
+    resolver[oldId] = this;
 
+    Serializable::LoadJSON(source, resolver);
+
+    const JSONArray& childArray = source["children"].GetArray();
+
+    // Load children first so we can depend on them in our own components (e.g. AnimatedModel can find bones)
     for (auto it = childArray.begin(); it != childArray.end(); ++it)
     {
-        const JSONValue& childJSON = *it;
-        StringHash childType(childJSON["type"].GetString());
-        unsigned childId = (unsigned)childJSON["id"].GetNumber();
-        Node* child = CreateChild(childType);
-        if (child)
-        {
-            resolver.StoreObject(childId, child);
-            child->LoadJSON(childJSON, resolver);
-        }
+        Node* child = CreateChild();
+        child->LoadJSON(*it, resolver);
     }
 
-    // Type and id has been read by the parent
-    Serializable::LoadJSON(source, resolver);
+    const JSONArray& componentArray = source["components"].GetArray();
+
+    for (auto it = componentArray.begin(); it != componentArray.end(); ++it)
+    {
+        const std::string& typeName = (*it)["type"].GetString();
+        uint32_t typeId = Object::FindTypeId(typeName);
+
+        Component* component = CreateComponent(typeId);
+        if (component)
+            component->LoadJSON(*it, resolver);
+    }
 }
 
 void Node::SaveJSON(JSONValue& dest)
 {
-    dest["type"] = TypeName();
-    dest["id"] = Id();
+    dest["id"] = id;
+    Serializable::SaveJSON(dest);
 
-    if (NumPersistentChildren())
+    if (firstChildId)
     {
         JSONValue& childArray = dest["children"];
-        for (auto it = children.begin(); it != children.end(); ++it)
+
+        Node* child = FirstChild();
+        while (child)
         {
-            Node* child = *it;
             if (!child->IsTemporary())
             {
-                JSONValue childJSON;
-                child->SaveJSON(childJSON);
-                childArray.Push(childJSON);
+                JSONValue childDest;
+                child->SaveJSON(childDest);
+                childArray.Push(childDest);
             }
+            child = child->NextSibling();
         }
     }
 
-    Serializable::SaveJSON(dest);
-}
-
-bool Node::SaveJSON(Stream& dest)
-{
-    JSONFile json;
-    SaveJSON(json.Root());
-    return json.Save(dest);
-}
-
-void Node::SetName(const std::string& newName)
-{
-    impl->name = newName;
-    impl->nameHash = StringHash(newName);
-}
-
-void Node::SetName(const char* newName)
-{
-    impl->name = newName;
-    impl->nameHash = StringHash(newName);
-}
-
-void Node::SetEnabled(bool enable)
-{
-    if (enable != TestFlag(NF_ENABLED))
+    std::vector<Component*> components = Components();
+    if (components.size())
     {
-        SetFlag(NF_ENABLED, enable);
-        OnEnabledChanged(enable);
-    }
-}
+        JSONValue& componentArray = dest["components"];
 
-void Node::SetEnabledRecursive(bool enable)
-{
-    SetEnabled(enable);
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        child->SetEnabledRecursive(enable);
-    }
-}
-
-void Node::SetTemporary(bool enable)
-{
-    SetFlag(NF_TEMPORARY, enable);
-}
-
-void Node::SetParent(Node* newParent)
-{
-    if (newParent)
-        newParent->AddChild(this);
-    else if (parent)
-        parent->RemoveChild(this);
-}
-
-Node* Node::CreateChild(StringHash childType)
-{
-    Object* newObject = Create(childType);
-    if (!newObject)
-    {
-        LOGERROR("Could not create child node of unknown type " + childType.ToString());
-        return nullptr;
-    }
-
-#ifdef _DEBUG
-    Node* child = dynamic_cast<Node*>(newObject);
-    if (!child)
-    {
-        LOGERROR(newObject->TypeName() + " is not a Node subclass, could not add as a child");
-        Destroy(newObject);
-        return nullptr;
-    }
-#else
-    Node* child = static_cast<Node*>(newObject);
-#endif
-
-    AddChild(child);
-    return child;
-}
-
-Node* Node::CreateChild(StringHash childType, const std::string& childName)
-{
-    return CreateChild(childType, childName.c_str());
-}
-
-Node* Node::CreateChild(StringHash childType, const char* childName)
-{
-    Node* child = CreateChild(childType);
-    if (child)
-        child->SetName(childName);
-    return child;
-}
-
-void Node::AddChild(Node* child)
-{
-    // Check for illegal or redundant parent assignment
-    if (!child || child->parent == this)
-        return;
-    
-#ifdef _DEBUG
-    // Check for possible illegal or cyclic parent assignment
-    if (child == this)
-    {
-        LOGERROR("Attempted parenting node to self");
-        return;
-    }
-
-    Node* current = parent;
-    while (current)
-    {
-        if (current == child)
+        for (auto it = components.begin(); it != components.end(); ++it)
         {
-            LOGERROR("Attempted cyclic node parenting");
-            return;
-        }
-        current = current->parent;
-    }
-#endif
+            Component* component = *it;
 
-    Node* oldParent = child->parent;
-    if (oldParent)
-    {
-        for (auto it = oldParent->children.begin(); it != oldParent->children.end(); ++it)
-        {
-            if (*it == child)
-            {
-                oldParent->children.erase(it);
-                break;
-            }
+            JSONValue componentDest;
+            componentDest["type"] = component->TypeName();
+            component->SaveJSON(componentDest);
+            componentArray.Push(componentDest);
         }
     }
+}
 
-    children.push_back(child);
-    child->parent = this;
-    child->OnParentSet(this, oldParent);
-    if (impl->scene)
-        impl->scene->AddNode(child);
+Node* Node::CreateChild(const std::string& name)
+{
+    return scene->CreateNode(name, this);
+}
+
+Node* Node::CreateChild(const char* name)
+{
+    return scene->CreateNode(name, this);
+}
+
+Node* Node::FindOrCreateChild(const std::string& name)
+{
+    Node* existing = FindChild(name, false);
+    return existing ? existing : CreateChild(name);
+}
+
+Node* Node::FindOrCreateChild(const char* name)
+{
+    Node* existing = FindChild(name, false);
+    return existing ? existing : CreateChild(name);
 }
 
 void Node::RemoveChild(Node* child)
 {
-    if (!child || child->parent != this)
-        return;
-
-    for (size_t i = 0; i < children.size(); ++i)
-    {
-        if (children[i] == child)
-        {
-            RemoveChild(i);
-            break;
-        }
-    }
-}
-
-void Node::RemoveChild(size_t index)
-{
-    if (index >= children.size())
-        return;
-
-    Node* child = children[index];
-    // Detach from both the parent and the scene (removes id assignment)
-    child->parent = nullptr;
-    child->SetFlag(NF_SPATIAL_PARENT, false);
-    if (impl->scene)
-        impl->scene->RemoveNode(child);
-    children.erase(children.begin() + index);
+    // Verify that is actually a child node. Attempt immediate remove but defer to queue during postupdate
+    if (child->parentId == id)
+        scene->RemoveNode(child, true);
 }
 
 void Node::RemoveAllChildren()
 {
-    for (auto it = children.begin(); it != children.end(); ++it)
+    // Deferred removal if called during PostUpdate
+    if (scene->InPostUpdate())
     {
-        Node* child = *it;
-        child->parent = nullptr;
-        child->SetFlag(NF_SPATIAL_PARENT, false);
-        if (impl->scene)
-            impl->scene->RemoveNode(child);
-        it->Reset();
+        Node* child = FirstChild();
+        while (child)
+        {
+            scene->RemoveNode(child);
+            child = child->NextSibling();
+        }
+        return;
     }
 
-    children.clear();
+    Node* child = FirstChild();
+
+    while (child)
+    {
+        // Forcibly reset the parent first so that the child node doesn't do unnecessary sibling management (all of them will be gone)
+        Node* next = child->NextSibling();
+        child->parentId = 0;
+        child->nextSiblingId = 0;
+        child->prevSiblingId = 0;
+        scene->nodes[child->id].Reset();
+        child = next;
+    }
+
+    firstChildId = lastChildId = 0;
 }
 
-void Node::RemoveSelf()
+void Node::RemoveSelf(bool immediate)
 {
-    if (parent)
-        parent->RemoveChild(this);
+    scene->RemoveNode(this, immediate);
+}
+
+void Node::SetParent(Node* newParent)
+{
+    uint32_t newParentId = newParent ? newParent->id : 0;
+    if (newParentId == parentId)
+        return;
+
+    // Disallow parenting to self or own descendant, which would create a cycle
+    for (Node* ancestor = newParent; ancestor; ancestor = ancestor->Parent())
+    {
+        if (ancestor == this)
+        {
+            LOGWARNING("Self or cyclical parenting attempted on node " + Name());
+            return;
+        }
+    }
+
+    if (parentId)
+    {
+        // Parent and siblings may be null at scene clear time
+        Node* oldParent = scene->nodes[parentId];
+        if (oldParent->firstChildId == id)
+            oldParent->firstChildId = nextSiblingId;
+        if (oldParent->lastChildId == id)
+            oldParent->lastChildId = prevSiblingId;
+        if (nextSiblingId)
+            scene->nodes[nextSiblingId]->prevSiblingId = prevSiblingId;
+        if (prevSiblingId)
+            scene->nodes[prevSiblingId]->nextSiblingId = nextSiblingId;
+    }
+
+    parentId = newParentId;
+    scene->localTransforms[id].parentId = newParentId;
+    nextSiblingId = prevSiblingId = 0;
+
+    if (newParent)
+    {
+        if (id < newParentId)
+            scene->EnsureUpdateOrder(this, newParentId);
+
+        if (!newParent->firstChildId)
+            newParent->firstChildId = newParent->lastChildId = id;
+        else
+        {
+            prevSiblingId = newParent->lastChildId;
+            newParent->lastChildId = id;
+            scene->nodes[prevSiblingId]->nextSiblingId = id;
+        }
+    }
+
+    MarkDirty();
+}
+
+Component* Node::CreateComponent(uint32_t typeId)
+{
+    if (scene->InPostUpdate())
+    {
+        LOGERROR("Components can not be created during threaded PostUpdate");
+        return nullptr;
+    }
+
+    if (typeId >= TYPEID_LOGIC)
+    {
+        if (!scene->logics[id] || scene->logics[id]->TypeId() != typeId)
+        {
+            scene->logics[id] = static_cast<Component*>(Object::Allocate(typeId));
+            scene->logics[id]->SetScene(scene, id);
+        }
+        return scene->logics[id];
+    }
+    else if (typeId >= TYPEID_PHYSICAL)
+    {
+        if (!scene->physicals[id] || scene->physicals[id]->TypeId() != typeId)
+        {
+            scene->physicals[id] = static_cast<Component*>(Object::Allocate(typeId));
+            scene->physicals[id]->SetScene(scene, id);
+        }
+        return scene->physicals[id];
+    }
+    else if (typeId >= TYPEID_DRAWABLE)
+    {
+        if (!scene->drawables[id] || scene->drawables[id]->TypeId() != typeId)
+        {
+            scene->drawables[id] = static_cast<Component*>(Object::Allocate(typeId));
+            scene->drawables[id]->SetScene(scene, id);
+        }
+        return scene->drawables[id];
+    }
+
+    return nullptr;
+}
+
+void Node::RemoveComponent(uint32_t typeId)
+{
+    if (scene->InPostUpdate())
+    {
+        LOGERROR("Components can not be removed during threaded PostUpdate");
+        return;
+    }
+
+    if (typeId >= TYPEID_LOGIC)
+        scene->logics[id].Reset();
+    else if (typeId >= TYPEID_PHYSICAL)
+        scene->physicals[id].Reset();
+    else if (typeId >= TYPEID_DRAWABLE)
+        scene->drawables[id].Reset();
+}
+
+void Node::RemoveAllComponents()
+{
+    if (scene->InPostUpdate())
+    {
+        LOGERROR("Components can not be removed during threaded PostUpdate");
+        return;
+    }
+
+    scene->drawables[id].Reset();
+    scene->physicals[id].Reset();
+    scene->logics[id].Reset();
+}
+
+void Node::SetWorldPosition(const Vector3& newPosition)
+{
+    SetPosition(parentId ? Parent()->WorldTransform().Inverse() * newPosition : newPosition);
+}
+
+void Node::SetWorldRotation(const Quaternion& newRotation)
+{
+    SetRotation(parentId ? Parent()->WorldRotation().Inverse() * newRotation : newRotation);
+}
+
+void Node::SetWorldDirection(const Vector3& newDirection)
+{
+    SetDirection(parentId ? Parent()->WorldRotation().Inverse() * newDirection : newDirection);
+}
+
+void Node::SetWorldScale(const Vector3& newScale)
+{
+    SetScale(parentId ? newScale / Parent()->WorldScale() : newScale);
+}
+
+void Node::SetWorldScale(float newScale)
+{
+    SetWorldScale(Vector3(newScale, newScale, newScale));
+}
+
+void Node::SetWorldTransform(const Vector3& newPosition, const Quaternion& newRotation)
+{
+    if (parentId)
+    {
+        Node* parent = scene->nodes[parentId];
+        Vector3 localPosition = parent->WorldTransform().Inverse() * newPosition;
+        Quaternion localRotation = parent->WorldRotation().Inverse() * newRotation;
+        SetTransform(localPosition, localRotation);
+    }
+    else
+        SetTransform(newPosition, newRotation);
+}
+
+void Node::SetWorldTransform(const Vector3& newPosition, const Quaternion& newRotation, const Vector3& newScale)
+{
+    if (parentId)
+    {
+        Node* parent = scene->nodes[parentId];
+        Vector3 localPosition = parent->WorldTransform().Inverse() * newPosition;
+        Quaternion localRotation = parent->WorldRotation().Inverse() * newRotation;
+        Vector3 localScale = newScale / parent->WorldScale();
+        SetTransform(localPosition, localRotation, localScale);
+    }
+    else
+        SetTransform(newPosition, newRotation, newScale);
+}
+
+void Node::SetWorldTransform(const Vector3& newPosition, const Quaternion& newRotation, float newScale)
+{
+    SetWorldTransform(newPosition, newRotation, Vector3(newScale, newScale, newScale));
+}
+
+void Node::Translate(const Vector3& delta, TransformSpace space)
+{
+    LocalTransform& local = scene->localTransforms[id];
+
+    switch (space)
+    {
+    case TS_LOCAL:
+        // Note: local space translation disregards local scale for scale-independent movement speed
+        local.position += local.rotation * delta;
+        break;
+
+    case TS_PARENT:
+        local.position += delta;
+        break;
+
+    case TS_WORLD:
+        if (!parentId)
+            local.position += delta;
+        else
+            local.position += Parent()->WorldTransform().Inverse() * Vector4(delta, 0.0f);
+        break;
+    }
+
+    MarkDirty();
+}
+
+void Node::Rotate(const Quaternion& delta, TransformSpace space)
+{
+    LocalTransform& local = scene->localTransforms[id];
+
+    switch (space)
+    {
+    case TS_LOCAL:
+        local.rotation = (local.rotation * delta);
+        break;
+
+    case TS_PARENT:
+        local.rotation = (delta * local.rotation);
+        break;
+
+    case TS_WORLD:
+        if (!parentId)
+            local.rotation = (delta * local.rotation);
+        else
+        {
+            Quaternion worldRotation = WorldRotation();
+            local.rotation = local.rotation * worldRotation.Inverse() * delta * worldRotation;
+        }
+        break;
+    }
+
+    local.rotation.Normalize();
+    MarkDirty();
+}
+
+void Node::RotateAround(const Vector3& point, const Quaternion& delta, TransformSpace space)
+{
+    LocalTransform& local = scene->localTransforms[id];
+    Vector3 parentSpacePoint;
+    Quaternion oldRotation = local.rotation;
+
+    switch (space)
+    {
+    case TS_LOCAL:
+        parentSpacePoint = Transform() * point;
+        local.rotation = (local.rotation * delta);
+        break;
+
+    case TS_PARENT:
+        parentSpacePoint = point;
+        local.rotation = (delta * local.rotation);
+        break;
+
+    case TS_WORLD:
+        if (!parentId)
+        {
+            parentSpacePoint = point;
+            local.rotation = (delta * local.rotation);
+        }
+        else
+        {
+            parentSpacePoint = Parent()->WorldTransform().Inverse() * point;
+            Quaternion worldRotation = WorldRotation();
+            local.rotation = local.rotation * worldRotation.Inverse() * delta * worldRotation;
+        }
+        break;
+    }
+
+    Vector3 oldRelativePos = oldRotation.Inverse() * (local.position - parentSpacePoint);
+    local.rotation.Normalize();
+    local.position = local.rotation * oldRelativePos + parentSpacePoint;
+    MarkDirty();
+}
+
+void Node::Yaw(float angle, TransformSpace space)
+{
+    Rotate(Quaternion(angle, Vector3::UP), space);
+}
+
+void Node::Pitch(float angle, TransformSpace space)
+{
+    Rotate(Quaternion(angle, Vector3::RIGHT), space);
+}
+
+void Node::Roll(float angle, TransformSpace space)
+{
+    Rotate(Quaternion(angle, Vector3::FORWARD), space);
+}
+
+bool Node::LookAt(const Vector3& target, const Vector3& up, TransformSpace space)
+{
+    Vector3 worldSpaceTarget;
+
+    switch (space)
+    {
+    case TS_LOCAL:
+        worldSpaceTarget = WorldTransform() * target;
+        break;
+
+    case TS_PARENT:
+        worldSpaceTarget = !parentId ? target : Parent()->WorldTransform() * target;
+        break;
+
+    case TS_WORLD:
+        worldSpaceTarget = target;
+        break;
+    }
+
+    Vector3 lookDir = worldSpaceTarget - WorldPosition();
+    // Check if target is very close, in that case can not reliably calculate lookat direction
+    if (lookDir.Equals(Vector3::ZERO))
+        return false;
+    Quaternion newRotation;
+    // Do nothing if setting look rotation failed
+    if (!newRotation.FromLookRotation(lookDir, up))
+        return false;
+
+    SetRotation(parentId ? Parent()->WorldRotation().Inverse() * newRotation : newRotation);
+    return true;
+}
+
+void Node::ApplyScale(float delta)
+{
+    ApplyScale(Vector3(delta, delta, delta));
+}
+
+void Node::ApplyScale(const Vector3& delta)
+{
+    LocalTransform& local = scene->localTransforms[id];
+    local.scale *= delta;
+    MarkDirty();
+}
+
+std::vector<Node*> Node::Children() const
+{
+    std::vector<Node*> ret;
+
+    Node* child = FirstChild();
+    while (child)
+    {
+        ret.push_back(child);
+        child = child->NextSibling();
+    }
+
+    return ret;
+}
+
+size_t Node::NumChildren() const
+{
+    size_t ret = 0;
+
+    Node* child = FirstChild();
+    while (child)
+    {
+        ++ret;
+        child = child->NextSibling();
+    }
+
+    return ret;
 }
 
 size_t Node::NumPersistentChildren() const
 {
     size_t ret = 0;
 
-    for (auto it = children.begin(); it != children.end(); ++it)
+    Node* child = FirstChild();
+    while (child)
     {
-        Node* child = *it;
         if (!child->IsTemporary())
             ++ret;
+        child = child->NextSibling();
     }
 
     return ret;
 }
 
-void Node::FindAllChildren(std::vector<Node*>& result) const
+Node* Node::FindChild(const std::string& name, bool recursive) const
 {
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        result.push_back(child);
-        child->FindAllChildren(result);
-    }
+    return FindChild(StringHash(name), recursive);
 }
 
-Node* Node::FindChild(const std::string& childName, bool recursive) const
+Node* Node::FindChild(const char* name, bool recursive) const
 {
-    return FindChild(childName.c_str(), recursive);
+    return FindChild(StringHash(name), recursive);
 }
 
-Node* Node::FindChild(const char* childName, bool recursive) const
+Node* Node::FindChild(StringHash nameHash, bool recursive) const
 {
-    for (auto it = children.begin(); it != children.end(); ++it)
+    Node* child = FirstChild();
+    while (child)
     {
-        Node* child = *it;
-        if (child->impl->name == childName)
+        if (!nameHash.Value() || scene->nameHashes[child->id] == nameHash)
             return child;
-        else if (recursive && child->children.size())
+        if (recursive)
         {
-            Node* childResult = child->FindChild(childName, recursive);
+            Node* childResult = child->FindChild(nameHash);
             if (childResult)
                 return childResult;
         }
+        child = child->NextSibling();
     }
 
     return nullptr;
 }
 
-Node* Node::FindChild(StringHash childNameHash, bool recursive) const
+Component* Node::GetComponent(uint32_t typeId) const
 {
-    for (auto it = children.begin(); it != children.end(); ++it)
+    Component* ret = nullptr;
+
+    if (typeId >= TYPEID_LOGIC)
+        ret = scene->logics[id];
+    else if (typeId >= TYPEID_PHYSICAL)
+        ret = scene->physicals[id];
+    else if (typeId >= TYPEID_DRAWABLE)
+        ret = scene->drawables[id];
+
+    if (ret && (ret->TypeId() == typeId || typeId == Drawable::TypeIdStatic() || typeId == Logic::TypeIdStatic()))
+        return ret;
+    else
+        return nullptr;
+}
+
+std::vector<Component*> Node::Components() const
+{
+    std::vector<Component*> ret;
+
+    if (scene->drawables[id])
+        ret.push_back(scene->drawables[id]);
+    if (scene->physicals[id])
+        ret.push_back(scene->physicals[id]);
+    if (scene->logics[id])
+        ret.push_back(scene->logics[id]);
+
+    return ret;
+}
+
+const Matrix3x4& Node::WorldTransform() const
+{
+    // If scene update has not run, update now (slow but correct)
+    uint64_t dirtyBit = 1ULL << (id & NODE_BIT_MASK);
+    uint32_t idx = id >> NODE_BIT_SHIFT;
+    if (scene->dirtyBits[idx] & dirtyBit)
+        RecalculateWorldTransform();
+
+    return scene->worldTransforms[id];
+}
+
+void Node::SetScene(Scene* scene_, uint32_t id_, uint32_t oldId)
+{
+    scene = scene_;
+    id = id_;
+
+    // If changed id while parented to ensure update order, fix the old id references in parent and siblings
+    if (parentId && oldId)
     {
-        Node* child = *it;
-        if (child->impl->nameHash == childNameHash)
-            return child;
-        else if (recursive && child->children.size())
+        Node* parent = scene->nodes[parentId];
+        if (parent->firstChildId == oldId)
+            parent->firstChildId = id;
+        if (parent->lastChildId == oldId)
+            parent->lastChildId = id;
+        if (prevSiblingId)
+            scene->nodes[prevSiblingId]->nextSiblingId = id;
+        if (nextSiblingId)
+            scene->nodes[nextSiblingId]->prevSiblingId = id;
+    }
+
+    MarkDirty(); // Ensure initial update
+}
+
+void Node::MarkDirty()
+{
+    Node* node = this;
+
+    // TODO: when not inside a physics simulation applying step, mark physical component dirty
+
+    while (node)
+    {
+        uint64_t dirtyBit = 1ULL << (node->id & NODE_BIT_MASK);
+        uint32_t idx = node->id >> NODE_BIT_SHIFT;
+        uint64_t* bits = &scene->dirtyBits[idx];
+
+        // No-op if already marked
+        uint64_t bitsValue = AtomicLoad(bits);
+        if (bitsValue & dirtyBit)
+            return;
+
+        // Mark corresponding pagebit dirty if first bit to set
+        if (!bitsValue)
         {
-            Node* childResult = child->FindChild(childNameHash, recursive);
-            if (childResult)
-                return childResult;
+            uint64_t pageBit = 1ULL << (idx & NODE_BIT_MASK);
+            uint64_t* pageBits = &scene->dirtyPages[idx >> NODE_BIT_SHIFT];
+
+            AtomicOr(pageBits, pageBit);
+        }
+
+        AtomicOr(bits, dirtyBit);
+
+        // Continue to children, process first child inline (Urho3D tail call optimization)
+        node = node->FirstChild();
+        if (node)
+        {
+            Node* child = node->NextSibling();
+            while (child)
+            {
+                child->MarkDirty();
+                child = child->NextSibling();
+            }
         }
     }
-
-    return nullptr;
 }
 
-Node* Node::FindChildOfType(StringHash childType, bool recursive) const
+void Node::RecalculateWorldTransform() const
 {
-    for (auto it = children.begin(); it != children.end(); ++it)
+    LocalTransform* local = &scene->localTransforms[id];
+    Matrix3x4& world = scene->worldTransforms[id];
+    world = Matrix3x4(local->position, local->rotation, local->scale);
+
+    while (local->parentId)
     {
-        Node* child = *it;
-        if (child->Type() == childType || DerivedFrom(child->Type(), childType))
-            return child;
-        else if (recursive && child->children.size())
-        {
-            Node* childResult = child->FindChild(childType, recursive);
-            if (childResult)
-                return childResult;
-        }
+        local = &scene->localTransforms[local->parentId];
+        world = Matrix3x4(local->position, local->rotation, local->scale) * world;
     }
-
-    return nullptr;
-}
-
-Node* Node::FindChildOfType(StringHash childType, const std::string& childName, bool recursive) const
-{
-    return FindChildOfType(childType, childName.c_str(), recursive);
-}
-
-Node* Node::FindChildOfType(StringHash childType, const char* childName, bool recursive) const
-{
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        if ((child->Type() == childType || DerivedFrom(child->Type(), childType)) && child->impl->name == childName)
-            return child;
-        else if (recursive && child->children.size())
-        {
-            Node* childResult = child->FindChildOfType(childType, childName, recursive);
-            if (childResult)
-                return childResult;
-        }
-    }
-
-    return nullptr;
-}
-
-Node* Node::FindChildOfType(StringHash childType, StringHash childNameHash, bool recursive) const
-{
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        if ((child->Type() == childType || DerivedFrom(child->Type(), childType)) && child->impl->nameHash == childNameHash)
-            return child;
-        else if (recursive && child->children.size())
-        {
-            Node* childResult = child->FindChildOfType(childType, childNameHash, recursive);
-            if (childResult)
-                return childResult;
-        }
-    }
-
-    return nullptr;
-}
-
-void Node::FindChildren(std::vector<Node*>& result, StringHash childType, bool recursive) const
-{
-    for (auto it = children.begin(); it != children.end(); ++it)
-    {
-        Node* child = *it;
-        if (child->Type() == childType || DerivedFrom(child->Type(), childType))
-            result.push_back(child);
-        if (recursive && child->children.size())
-            child->FindChildren(result, childType, recursive);
-    }
-}
-
-void Node::SetScene(Scene* newScene)
-{
-    Scene* oldScene = impl->scene;
-    impl->scene = newScene;
-    OnSceneSet(impl->scene, oldScene);
-}
-
-void Node::SetId(unsigned newId)
-{
-    impl->id = newId;
-}
-
-void Node::SkipHierarchy(Stream& source)
-{
-    Serializable::Skip(source);
-
-    size_t numChildren = source.ReadVLE();
-    for (size_t i = 0; i < numChildren; ++i)
-    {
-        source.Read<StringHash>(); // StringHash childType
-        source.Read<unsigned>(); // unsigned childId
-        SkipHierarchy(source);
-    }
-}
-
-void Node::OnParentSet(Node*, Node*)
-{
-}
-
-void Node::OnSceneSet(Scene*, Scene*)
-{
-}
-
-void Node::OnEnabledChanged(bool)
-{
 }

@@ -4,8 +4,6 @@
 
 #include "Transform.glsl"
 
-in vec3 position;
-
 #else
 
 out vec4 fragColor;
@@ -14,9 +12,7 @@ out vec4 fragColor;
 
 void vert()
 {
-    mat3x4 world = GetWorldMatrix();
-    
-    vec3 worldPos = vec4(position, 1.0) * world;
+    vec3 worldPos = GetWorldPos();
     gl_Position = vec4(worldPos, 1.0) * viewProjMatrix;
 }
 

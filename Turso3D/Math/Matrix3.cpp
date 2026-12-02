@@ -3,9 +3,6 @@
 #include "Matrix3.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const Matrix3 Matrix3::ZERO(
     0.0f, 0.0f, 0.0f,
     0.0f, 0.0f, 0.0f,

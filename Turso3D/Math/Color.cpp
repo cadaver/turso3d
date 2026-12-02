@@ -3,9 +3,6 @@
 #include "Color.h"
 #include "../IO/StringUtils.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 const Color Color::WHITE(1.0f, 1.0f, 1.0f);
 const Color Color::GRAY(0.5f, 0.5f, 0.5f);
 const Color Color::BLACK(0.0f, 0.0f, 0.0f);
@@ -17,12 +14,12 @@ const Color Color::MAGENTA(1.0f, 0.0f, 1.0f);
 const Color Color::YELLOW(1.0f, 1.0f, 0.0f);
 const Color Color::TRANSPARENT(0.0f, 0.0f, 0.0f, 0.0f);
 
-unsigned Color::ToUInt() const
+uint32_t Color::ToUInt() const
 {
-    unsigned r_ = Clamp(((int)(r * 255.0f)), 0, 255);
-    unsigned g_ = Clamp(((int)(g * 255.0f)), 0, 255);
-    unsigned b_ = Clamp(((int)(b * 255.0f)), 0, 255);
-    unsigned a_ = Clamp(((int)(a * 255.0f)), 0, 255);
+    uint32_t r_ = Clamp(((int)(r * 255.0f)), 0, 255);
+    uint32_t g_ = Clamp(((int)(g * 255.0f)), 0, 255);
+    uint32_t b_ = Clamp(((int)(b * 255.0f)), 0, 255);
+    uint32_t a_ = Clamp(((int)(a * 255.0f)), 0, 255);
     return (a_ << 24) | (b_ << 16) | (g_ << 8) | r_;
 }
 

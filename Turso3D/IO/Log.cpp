@@ -1,14 +1,42 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "../Time/TimeUtils.h"
-#include "../Thread/ThreadUtils.h"
 #include "File.h"
 #include "Log.h"
+#include "../Base/ThreadUtils.h"
+#include "../Base/Timer.h"
 
+#include <cassert>
 #include <cstdio>
-#include <ctime>
+#include <list>
+#include <mutex>
 
-const char* logLevelPrefixes[] =
+/// Stored log message from a worker thread.
+struct StoredLogMessage
+{
+    StoredLogMessage(const std::string& message_, LogLevel level_, bool error_) :
+        message(message_),
+        level(level_),
+        error(error_)
+    {
+    }
+
+    std::string message;
+    LogLevel level;
+    bool error;
+};
+
+static std::mutex logMutex;
+static std::list<StoredLogMessage> threadMessages;
+static File logFile;
+static std::string lastMessage;
+#ifdef _DEBUG
+static LogLevel level = LOG_DEBUG;
+#else
+static LogLevel level = LOG_INFO;
+#endif
+static bool timeStamp = false;
+
+static const char* logLevelPrefixes[] =
 {
     "DEBUG",
     "INFO",
@@ -17,75 +45,42 @@ const char* logLevelPrefixes[] =
     nullptr
 };
 
-Log::Log() :
-#ifdef _DEBUG
-    level(LOG_DEBUG),
-#else
-    level(LOG_INFO),
-#endif
-    timeStamp(false),
-    inWrite(false),
-    quiet(false)
+namespace Log
 {
-    RegisterSubsystem(this);
-}
 
-Log::~Log()
-{
-    Close();
-    RemoveSubsystem(this);
-}
-
-void Log::Open(const std::string& fileName)
+void Open(const std::string& fileName)
 {
     if (fileName.empty())
         return;
-    
-    if (logFile && logFile->IsOpen())
+
+    if (logFile.IsOpen())
     {
-        if (logFile->Name() == fileName)
+        if (logFile.Name() == fileName)
             return;
         else
-            Close();
+            logFile.Close();
     }
 
-    logFile = new File();
-    if (logFile->Open(fileName, FILE_WRITE))
+    if (logFile.Open(fileName, FILE_WRITE))
         LOGINFO("Opened log file " + fileName);
     else
-    {
-        logFile.Reset();
         LOGERROR("Failed to create log file " + fileName);
-    }
 }
 
-void Log::Close()
+void Close()
 {
-    if (logFile && logFile->IsOpen())
-    {
-        logFile->Close();
-        logFile.Reset();
-    }
+    logFile.Close();
 }
 
-void Log::SetLevel(int newLevel)
+void SetLevel(LogLevel newLevel, bool useTimeStamp)
 {
     assert(newLevel >= LOG_DEBUG && newLevel < LOG_NONE);
 
     level = newLevel;
+    timeStamp = useTimeStamp;
 }
 
-void Log::SetTimeStamp(bool enable)
-{
-    timeStamp = enable;
-}
-
-void Log::SetQuiet(bool enable)
-{
-    quiet = enable;
-}
-
-void Log::EndFrame()
+void EndFrame()
 {
     std::lock_guard<std::mutex> lock(logMutex);
 
@@ -95,115 +90,79 @@ void Log::EndFrame()
         const StoredLogMessage& stored = threadMessages.front();
 
         if (stored.level != LOG_RAW)
-            Write(stored.level, stored.message);
+            Log::Write(stored.level, stored.message);
         else
-            WriteRaw(stored.message, stored.error);
+            Log::WriteRaw(stored.message, stored.error);
 
         threadMessages.pop_front();
     }
 }
 
-void Log::Write(int msgLevel, const std::string& message)
+LogLevel Level()
+{
+    return level;
+}
+
+bool UseTimeStamp()
+{
+    return timeStamp;
+}
+
+const std::string& LastMessage()
+{
+    return lastMessage;
+}
+
+void Write(LogLevel msgLevel, const std::string& message)
 {
     assert(msgLevel >= LOG_DEBUG && msgLevel < LOG_NONE);
-    
-    Log* instance = Subsystem<Log>();
-    if (!instance)
-    {
-        std::string formattedMessage = logLevelPrefixes[msgLevel];
-        formattedMessage += ": " + message;
-        fprintf(msgLevel == LOG_ERROR ? stderr : stdout, "%s\n", formattedMessage.c_str());
-        return;
-    }
 
     // If not in the main thread, store message for later processing
     if (!IsMainThread())
     {
-        std::lock_guard<std::mutex> lock(instance->logMutex);
-        instance->threadMessages.push_back(StoredLogMessage(message, msgLevel, false));
+        std::lock_guard<std::mutex> lock(logMutex);
+        threadMessages.push_back(StoredLogMessage(message, msgLevel, false));
         return;
     }
 
-    // Do not log if message level excluded or if currently sending a log event
-    if (instance->level > msgLevel || instance->inWrite)
+    if (level > msgLevel)
         return;
 
     std::string formattedMessage = logLevelPrefixes[msgLevel];
     formattedMessage += ": " + message;
-    instance->lastMessage = message;
+    lastMessage = message;
 
-    if (instance->timeStamp)
+    if (timeStamp)
         formattedMessage = "[" + TimeStamp() + "] " + formattedMessage;
-    
-    if (instance->quiet)
+
+    fprintf(msgLevel == LOG_ERROR ? stderr : stdout, "%s\n", formattedMessage.c_str());
+
+    if (logFile.IsOpen())
     {
-        // If in quiet mode, still print the error message to the standard error stream
-        if (msgLevel == LOG_ERROR)
-            fprintf(stderr, "%s\n", formattedMessage.c_str());
+        logFile.WriteLine(formattedMessage);
+        logFile.Flush();
     }
-    else
-        fprintf(msgLevel == LOG_ERROR ? stderr : stdout, "%s\n", formattedMessage.c_str());
-
-    if (instance->logFile)
-    {
-        instance->logFile->WriteLine(formattedMessage);
-        instance->logFile->Flush();
-    }
-
-    instance->inWrite = true;
-
-    LogMessageEvent& event = instance->logMessageEvent;
-    event.message = formattedMessage;
-    event.level = msgLevel;
-    instance->SendEvent(event);
-
-    instance->inWrite = false;
 }
 
-void Log::WriteRaw(const std::string& message, bool error)
+void WriteRaw(const std::string& message, bool error)
 {
-    Log* instance = Subsystem<Log>();
-    if (!instance)
-    {
-        fprintf(error ? stderr : stdout, "%s\n", message.c_str());
-        return;
-    }
-
     // If not in the main thread, store message for later processing
     if (!IsMainThread())
     {
-        std::lock_guard<std::mutex> lock(instance->logMutex);
-        instance->threadMessages.push_back(StoredLogMessage(message, LOG_RAW, error));
+        std::lock_guard<std::mutex> lock(logMutex);
+        threadMessages.push_back(StoredLogMessage(message, LOG_RAW, error));
         return;
     }
-    
-    // Prevent recursion during log event
-    if (instance->inWrite)
-        return;
 
-    instance->lastMessage = message;
+    lastMessage = message;
 
-    if (instance->quiet)
+    fprintf(error ? stderr : stdout, "%s\n", message.c_str());
+
+    if (logFile.IsOpen())
     {
-        // If in quiet mode, still print the error message to the standard error stream
-        if (error)
-            fprintf(stderr, "%s\n", message.c_str());
+        logFile.Write(message.c_str(), message.length());
+        logFile.Flush();
     }
-    else
-        fprintf(error ? stderr : stdout, "%s\n", message.c_str());
+}
 
-    if (instance->logFile)
-    {
-        instance->logFile->Write(message.c_str(), message.length());
-        instance->logFile->Flush();
-    }
-
-    instance->inWrite = true;
-
-    LogMessageEvent& event = instance->logMessageEvent;
-    event.message = message;
-    event.level = error ? LOG_ERROR : LOG_INFO;
-    instance->SendEvent(event);
-
-    instance->inWrite = false;
 }

@@ -8,7 +8,7 @@ VectorBuffer::VectorBuffer()
 {
 }
 
-VectorBuffer::VectorBuffer(const std::vector<unsigned char>& data)
+VectorBuffer::VectorBuffer(const std::vector<uint8_t>& data)
 {
     SetData(data);
 }
@@ -18,9 +18,9 @@ VectorBuffer::VectorBuffer(const void* data, size_t numBytes)
     SetData(data, numBytes);
 }
 
-VectorBuffer::VectorBuffer(Stream& source, size_t numBytes)
+VectorBuffer::VectorBuffer(Stream& src, size_t numBytes)
 {
-    SetData(source, numBytes);
+    SetData(src, numBytes);
 }
 
 size_t VectorBuffer::Read(void* dest, size_t numBytes)
@@ -30,27 +30,8 @@ size_t VectorBuffer::Read(void* dest, size_t numBytes)
     if (!numBytes)
         return 0;
     
-    unsigned char* srcPtr = &buffer[position];
-    unsigned char* destPtr = (unsigned char*)dest;
+    memcpy(dest, &buffer[position], numBytes);
     position += numBytes;
-    
-    size_t copySize = numBytes;
-    while (copySize >= sizeof(unsigned))
-    {
-        *((unsigned*)destPtr) = *((unsigned*)srcPtr);
-        srcPtr += sizeof(unsigned);
-        destPtr += sizeof(unsigned);
-        copySize -= sizeof(unsigned);
-    }
-    if (copySize & sizeof(unsigned short))
-    {
-        *((unsigned short*)destPtr) = *((unsigned short*)srcPtr);
-        srcPtr += sizeof(unsigned short);
-        destPtr += sizeof(unsigned short);
-    }
-    if (copySize & 1)
-        *destPtr = *srcPtr;
-    
     return numBytes;
 }
 
@@ -75,27 +56,8 @@ size_t VectorBuffer::Write(const void* data, size_t numBytes)
         buffer.resize(size);
     }
     
-    unsigned char* srcPtr = (unsigned char*)data;
-    unsigned char* destPtr = &buffer[position];
+    memcpy(&buffer[position], data, numBytes);
     position += numBytes;
-    
-    size_t copySize = numBytes;
-    while (copySize >= sizeof(unsigned))
-    {
-        *((unsigned*)destPtr) = *((unsigned*)srcPtr);
-        srcPtr += sizeof(unsigned);
-        destPtr += sizeof(unsigned);
-        copySize -= sizeof(unsigned);
-    }
-    if (copySize & sizeof(unsigned short))
-    {
-        *((unsigned short*)destPtr) = *((unsigned short*)srcPtr);
-        srcPtr += sizeof(unsigned short);
-        destPtr += sizeof(unsigned short);
-    }
-    if (copySize & 1)
-        *destPtr = *srcPtr;
-    
     return numBytes;
 }
 
@@ -109,7 +71,7 @@ bool VectorBuffer::IsWritable() const
     return true;
 }
 
-void VectorBuffer::SetData(const std::vector<unsigned char>& data)
+void VectorBuffer::SetData(const std::vector<uint8_t>& data)
 {
     buffer = data;
     position = 0;
@@ -129,10 +91,10 @@ void VectorBuffer::SetData(const void* data, size_t numBytes)
     size = numBytes;
 }
 
-void VectorBuffer::SetData(Stream& source, size_t numBytes)
+void VectorBuffer::SetData(Stream& src, size_t numBytes)
 {
     buffer.resize(numBytes);
-    size_t actualSize = source.Read(&buffer[0], numBytes);
+    size_t actualSize = numBytes ? src.Read(buffer.data(), numBytes) : 0;
     if (actualSize != numBytes)
         buffer.resize(actualSize);
     

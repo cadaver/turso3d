@@ -4,10 +4,6 @@
 
 #include "Transform.glsl"
 
-in vec3 position;
-in vec3 normal;
-in vec2 texCoord;
-
 out vec4 vWorldPos;
 out vec3 vNormal;
 out vec3 vViewNormal;
@@ -37,10 +33,8 @@ uniform sampler2D diffuseTex0;
 
 void vert()
 {
-    mat3x4 world = GetWorldMatrix();
-    
-    vWorldPos.xyz = vec4(position, 1.0) * world;
-    vNormal = normalize((vec4(normal, 0.0) * world));
+    vWorldPos.xyz = GetWorldPos();
+    vNormal = GetWorldNormal();
     vViewNormal = (vec4(vNormal, 0.0) * viewMatrix) * 0.5 + 0.5;
     vTexCoord = texCoord;
     gl_Position = vec4(vWorldPos.xyz, 1.0) * viewProjMatrix;
@@ -54,8 +48,9 @@ void frag()
     vec3 specularLight;
     CalculateLighting(vWorldPos, vNormal, vScreenPos * gl_FragCoord.w, matDiffColor, matSpecColor, diffuseLight, specularLight);
 
-    vec3 finalColor = texture(diffuseTex0, vTexCoord).rgb * diffuseLight + specularLight;
+    vec4 texColor = texture(diffuseTex0, vTexCoord);
+    vec3 finalColor = texColor.rgb * diffuseLight + specularLight;
 
-    fragColor[0] = vec4(mix(fogColor, finalColor, GetFogFactor(vWorldPos.w)), matDiffColor.a);
+    fragColor[0] = vec4(mix(fogColor, finalColor, GetFogFactor(vWorldPos.w)), matDiffColor.a * texColor.a);
     fragColor[1] = vec4(vViewNormal, 1.0);
 }

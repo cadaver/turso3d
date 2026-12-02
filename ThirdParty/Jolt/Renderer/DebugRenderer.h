@@ -76,7 +76,8 @@ public:
 	void					DrawPlane(RVec3Arg inPoint, Vec3Arg inNormal, ColorArg inColor, float inSize);
 
 	/// Draw wireframe triangle
-	void					DrawWireTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor);
+	// Turso3D mod: made virtual to allow override as more efficient implementation
+	virtual void			DrawWireTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor);
 
 	/// Draw a wireframe polygon
 	template <class VERTEX_ARRAY>

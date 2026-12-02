@@ -1,10 +1,11 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "../Math/Math.h"
-#include "Stream.h"
 #include "JSONValue.h"
-#include "ObjectRef.h"
-#include "ResourceRef.h"
+#include "Stream.h"
+#include "StringHash.h"
+#include "../Math/Math.h"
+#include "../Resource/ResourceRef.h"
+#include "../Scene/Serializable.h"
 
 Stream::Stream() :
     position(0),
@@ -32,28 +33,28 @@ void Stream::SetName(const char* newName)
     name = newName;
 }
 
-unsigned Stream::ReadVLE()
+uint32_t Stream::ReadVLE()
 {
-    unsigned ret;
-    unsigned char byte;
+    uint32_t ret;
+    uint8_t byte;
     
-    byte = Read<unsigned char>();
+    byte = Read<uint8_t>();
     ret = byte & 0x7f;
     if (byte < 0x80)
         return ret;
     
-    byte = Read<unsigned char>();
-    ret |= ((unsigned)(byte & 0x7f)) << 7;
+    byte = Read<uint8_t>();
+    ret |= ((uint32_t)(byte & 0x7f)) << 7;
     if (byte < 0x80)
         return ret;
     
-    byte = Read<unsigned char>();
-    ret |= ((unsigned)(byte & 0x7f)) << 14;
+    byte = Read<uint8_t>();
+    ret |= ((uint32_t)(byte & 0x7f)) << 14;
     if (byte < 0x80)
         return ret;
     
-    byte = Read<unsigned char>();
-    ret |= ((unsigned)byte) << 21;
+    byte = Read<uint8_t>();
+    ret |= ((uint32_t)byte) << 21;
     return ret;
 }
 
@@ -88,27 +89,14 @@ std::string Stream::ReadFileID()
 {
     std::string ret;
     ret.resize(4);
-    Read(&ret[0], 4);
+    Read(ret.data(), 4);
     return ret;
 }
 
-std::vector<unsigned char> Stream::ReadBuffer()
-{
-    std::vector<unsigned char> ret(ReadVLE());
-    if (ret.size())
-        Read(&ret[0], ret.size());
-    return ret;
-}
-
-template<> bool Stream::Read<bool>()
-{
-    return Read<unsigned char>() != 0;
-}
-
-template<> std::string Stream::Read<std::string>()
+std::string Stream::ReadStringLegacy()
 {
     std::string ret;
-    
+
     while (!IsEof())
     {
         char c = Read<char>();
@@ -117,6 +105,29 @@ template<> std::string Stream::Read<std::string>()
         else
             ret += c;
     }
+
+    return ret;
+}
+
+std::vector<uint8_t> Stream::ReadBuffer()
+{
+    std::vector<uint8_t> ret(ReadVLE());
+    if (ret.size())
+        Read(ret.data(), ret.size());
+    return ret;
+}
+
+template<> bool Stream::Read<bool>()
+{
+    return Read<uint8_t>() != 0;
+}
+
+template<> std::string Stream::Read<std::string>()
+{
+    std::string ret;
+    ret.resize(ReadVLE());
+    if (ret.length())
+        Read(ret.data(), ret.size());
     
     return ret;
 }
@@ -154,47 +165,40 @@ template<> JSONValue Stream::Read<JSONValue>()
     return ret;
 }
 
-void Stream::WriteFileID(const std::string& value)
-{
-    Write(value.c_str(), Min(value.length(), (size_t)4));
-    for (size_t i = value.length(); i < 4; ++i)
-        Write(' ');
-}
-
-void Stream::WriteBuffer(const std::vector<unsigned char>& value)
+void Stream::WriteBuffer(const std::vector<uint8_t>& value)
 {
     size_t numBytes = value.size();
     
-    WriteVLE(numBytes);
+    WriteVLE((uint32_t)numBytes);
     if (numBytes)
         Write(&value[0], numBytes);
 }
 
-void Stream::WriteVLE(size_t value)
+void Stream::WriteVLE(uint32_t value)
 {
-    unsigned char data[4];
+    uint8_t data[4];
     
     if (value < 0x80)
-        Write((unsigned char)value);
+        Write((uint8_t)value);
     else if (value < 0x4000)
     {
-        data[0] = (unsigned char)value | 0x80;
-        data[1] = (unsigned char)(value >> 7);
+        data[0] = (uint8_t)value | 0x80;
+        data[1] = (uint8_t)(value >> 7);
         Write(data, 2);
     }
     else if (value < 0x200000)
     {
-        data[0] = (unsigned char)value | 0x80;
-        data[1] = (unsigned char)((value >> 7) | 0x80);
-        data[2] = (unsigned char)(value >> 14);
+        data[0] = (uint8_t)value | 0x80;
+        data[1] = (uint8_t)((value >> 7) | 0x80);
+        data[2] = (uint8_t)(value >> 14);
         Write(data, 3);
     }
     else
     {
-        data[0] = (unsigned char)value | 0x80;
-        data[1] = (unsigned char)((value >> 7) | 0x80);
-        data[2] = (unsigned char)((value >> 14) | 0x80);
-        data[3] = (unsigned char)(value >> 21);
+        data[0] = (uint8_t)value | 0x80;
+        data[1] = (uint8_t)((value >> 7) | 0x80);
+        data[2] = (uint8_t)((value >> 14) | 0x80);
+        data[3] = (uint8_t)(value >> 21);
         Write(data, 4);
     }
 }
@@ -206,15 +210,24 @@ void Stream::WriteLine(const std::string& value)
     Write('\n');
 }
 
+void Stream::WriteFileID(const std::string& value)
+{
+    Write(value.c_str(), Min(value.length(), (size_t)4));
+    for (size_t i = value.length(); i < 4; ++i)
+        Write(' ');
+}
+
 template<> void Stream::Write<bool>(const bool& value)
 {
-    Write<unsigned char>(value ? 1 : 0);
+    Write<uint8_t>(value ? 1 : 0);
 }
 
 template<> void Stream::Write<std::string>(const std::string& value)
 {
-    // Write content and null terminator
-    Write(value.c_str(), value.length() + 1);
+    uint32_t length = (uint32_t)value.length();
+    WriteVLE(length);
+    if (length)
+        Write(value.data(), length);
 }
 
 template<> void Stream::Write<StringHash>(const StringHash& value)

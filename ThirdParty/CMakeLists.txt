@@ -1,6 +1,8 @@
 if (NOT EMSCRIPTEN)
     add_subdirectory (GLEW)
 endif ()
+add_subdirectory (ImGui)
+add_subdirectory (MojoAL)
 add_subdirectory (STB)
 add_subdirectory (Tracy)
 
@@ -29,9 +31,6 @@ set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 set(SDL_GPU OFF CACHE BOOL "" FORCE)
 add_subdirectory (SDL)
 
-set_property(TARGET SDL3-static PROPERTY FOLDER "ThirdParty")
-set_property(TARGET STB PROPERTY FOLDER "ThirdParty")
-
 # Jolt
 set(JPH_USE_DX12 OFF CACHE BOOL "" FORCE)
 set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
@@ -49,4 +48,13 @@ set(USE_F16C OFF CACHE BOOL "" FORCE)
 set(USE_FMADD OFF CACHE BOOL "" FORCE)
 add_subdirectory (Jolt)
 
+set_property(TARGET ImGui PROPERTY FOLDER "ThirdParty")
 set_property(TARGET Jolt PROPERTY FOLDER "ThirdParty")
+set_property(TARGET MojoAL PROPERTY FOLDER "ThirdParty")
+set_property(TARGET SDL3-static PROPERTY FOLDER "ThirdParty")
+set_property(TARGET STB PROPERTY FOLDER "ThirdParty")
+if (NOT EMSCRIPTEN)
+    set_property(TARGET GLEW PROPERTY FOLDER "ThirdParty")
+endif ()
+
+

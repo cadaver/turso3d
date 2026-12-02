@@ -9,11 +9,6 @@ Polyhedron::Polyhedron()
 {
 }
 
-Polyhedron::Polyhedron(const Polyhedron& polyhedron) :
-    faces(polyhedron.faces)
-{
-}
-
 Polyhedron::Polyhedron(const std::vector<std::vector<Vector3> >& faces) :
     faces(faces)
 {
@@ -27,10 +22,6 @@ Polyhedron::Polyhedron(const BoundingBox& box)
 Polyhedron::Polyhedron(const Frustum& frustum)
 {
     Define(frustum);
-}
-
-Polyhedron::~Polyhedron()
-{
 }
 
 void Polyhedron::Define(const BoundingBox& box)

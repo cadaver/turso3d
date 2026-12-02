@@ -1,13 +1,11 @@
  // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "BoundingBox.h"
 #include "Frustum.h"
-#include "Polyhedron.h"
 #include "Sphere.h"
 
 void Sphere::Define(const Vector3* vertices, size_t count)
 {
-    Destroy();
+    Undefine();
     Merge(vertices, count);
 }
 
@@ -16,7 +14,7 @@ void Sphere::Define(const BoundingBox& box)
     const Vector3& min = box.min;
     const Vector3& max = box.max;
     
-    Destroy();
+    Undefine();
     Merge(min);
     Merge(Vector3(max.x, min.y, min.z));
     Merge(Vector3(min.x, max.y, min.z));
@@ -30,12 +28,6 @@ void Sphere::Define(const BoundingBox& box)
 void Sphere::Define(const Frustum& frustum)
 {
     Define(frustum.vertices, NUM_FRUSTUM_VERTICES);
-}
-
-void Sphere::Define(const Polyhedron& poly)
-{
-    Destroy();
-    Merge(poly);
 }
 
 void Sphere::Merge(const Vector3* vertices, size_t count)
@@ -63,16 +55,6 @@ void Sphere::Merge(const Frustum& frustum)
 {
     const Vector3* vertices = frustum.vertices;
     Merge(vertices, NUM_FRUSTUM_VERTICES);
-}
-
-void Sphere::Merge(const Polyhedron& poly)
-{
-    for (size_t i = 0; i < poly.faces.size(); ++i)
-    {
-        const std::vector<Vector3>& face = poly.faces[i];
-        if (!face.empty())
-            Merge(&face[0], face.size());
-    }
 }
 
 void Sphere::Merge(const Sphere& sphere)

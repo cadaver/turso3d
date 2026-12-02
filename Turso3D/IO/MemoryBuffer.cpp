@@ -6,28 +6,28 @@
 
 MemoryBuffer::MemoryBuffer(void* data, size_t numBytes) :
     Stream(data ? numBytes : 0),
-    buffer((unsigned char*)data),
+    buffer((uint8_t*)data),
     readOnly(false)
 {
 }
 
 MemoryBuffer::MemoryBuffer(const void* data, size_t numBytes) :
     Stream(data ? numBytes : 0),
-    buffer((unsigned char*)data),
+    buffer((uint8_t*)data),
     readOnly(true)
 {
 }
 
-MemoryBuffer::MemoryBuffer(std::vector<unsigned char>& data) :
+MemoryBuffer::MemoryBuffer(std::vector<uint8_t>& data) :
     Stream(data.size()),
-    buffer(&*data.begin()),
+    buffer(data.data()),
     readOnly(false)
 {
 }
 
-MemoryBuffer::MemoryBuffer(const std::vector<unsigned char>& data) :
+MemoryBuffer::MemoryBuffer(const std::vector<uint8_t>& data) :
     Stream(data.size()),
-    buffer((const_cast<unsigned char*>(&*data.begin()))),
+    buffer(const_cast<uint8_t*>(data.data())),
     readOnly(true)
 {
 }
@@ -39,27 +39,8 @@ size_t MemoryBuffer::Read(void* dest, size_t numBytes)
     if (!numBytes)
         return 0;
     
-    unsigned char* srcPtr = &buffer[position];
-    unsigned char* destPtr = (unsigned char*)dest;
+    memcpy(dest, &buffer[position], numBytes);
     position += numBytes;
-    
-    size_t copySize = numBytes;
-    while (copySize >= sizeof(unsigned))
-    {
-        *((unsigned*)destPtr) = *((unsigned*)srcPtr);
-        srcPtr += sizeof(unsigned);
-        destPtr += sizeof(unsigned);
-        copySize -= sizeof(unsigned);
-    }
-    if (copySize & sizeof(unsigned short))
-    {
-        *((unsigned short*)destPtr) = *((unsigned short*)srcPtr);
-        srcPtr += sizeof(unsigned short);
-        destPtr += sizeof(unsigned short);
-    }
-    if (copySize & 1)
-        *destPtr = *srcPtr;
-    
     return numBytes;
 }
 
@@ -79,27 +60,8 @@ size_t MemoryBuffer::Write(const void* data, size_t numBytes)
     if (!numBytes || readOnly)
         return 0;
     
-    unsigned char* srcPtr = (unsigned char*)data;
-    unsigned char* destPtr = &buffer[position];
+    memcpy(&buffer[position], data, numBytes);
     position += numBytes;
-    
-    size_t copySize = numBytes;
-    while (copySize >= sizeof(unsigned))
-    {
-        *((unsigned*)destPtr) = *((unsigned*)srcPtr);
-        srcPtr += sizeof(unsigned);
-        destPtr += sizeof(unsigned);
-        copySize -= sizeof(unsigned);
-    }
-    if (copySize & sizeof(unsigned short))
-    {
-        *((unsigned short*)destPtr) = *((unsigned short*)srcPtr);
-        srcPtr += sizeof(unsigned short);
-        destPtr += sizeof(unsigned short);
-    }
-    if (copySize & 1)
-        *destPtr = *srcPtr;
-    
     return numBytes;
 }
 
