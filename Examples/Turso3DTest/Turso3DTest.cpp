@@ -246,6 +246,7 @@ public:
                 ImGui::Checkbox("Octree debug", &octreeDebug);
                 ImGui::Checkbox("Physics debug", &physicsDebug);
                 ImGui::Checkbox("Occlusion debug", &occlusionDebug);
+                ImGui::Checkbox("Shadow debug", &shadowDebug);
                 bool vsync = Gfx::VSync();
                 if (ImGui::Checkbox("VSync", &vsync))
                     Gfx::SetVSync(vsync);
@@ -305,6 +306,8 @@ public:
             physicsDebug = !physicsDebug;
         if (Input::KeyPressed(SDLK_6))
             occlusionDebug = !occlusionDebug;
+        if (Input::KeyPressed(SDLK_7))
+            shadowDebug = !shadowDebug;
 
         if (Input::KeyPressed(SDLK_F5))
         {
@@ -426,11 +429,12 @@ public:
 
         debug.Render();
 
+        // Note: the debug renders leave the debug viewports active, but UI render will reset it to full
         if (useOcclusion && occlusionDebug)
-        {
             occlusion.RenderDebug(IntRect(0, 0, occlusion.Width() * 2, occlusion.Height() * 2), cam.NearClip(), cam.FarClip(), cam.IsOrthographic());
-            Gfx::SetViewport(IntRect(0, 0, Gfx::Width(), Gfx::Height()));
-        }
+
+        if (shadowMode && shadowDebug)
+            shadowMap.RenderDebug(IntRect(0, Gfx::RenderHeight() - 288, 3 * 288, Gfx::RenderHeight()));
 
         UI::Render();
 
@@ -854,6 +858,7 @@ private:
     bool octreeDebug = false;
     bool physicsDebug = false;
     bool occlusionDebug = false;
+    bool shadowDebug = false;
     float rotAngle = 0.0f;
     bool showUI = false;
 };

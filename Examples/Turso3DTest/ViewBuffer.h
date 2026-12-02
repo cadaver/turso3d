@@ -6,11 +6,11 @@
 #include "Math/Vector4.h"
 
 class FrameBuffer;
-class Shader;
+class ShaderProgram;
 class Texture;
 class View;
 
-/// Helper class for rendering to a window-sized framebuffer with optional multisampling and SSAO, while the backbuffer stays unchanged.
+/// Helper class for rendering to a window-sized framebuffer with optional multisampling and SSAO, and blitting the final result to the backbuffer.
 class ViewBuffer
 {
 public:
@@ -21,7 +21,7 @@ public:
     void SetSSAOParameters(const Vector4& parameters);
     /// Update buffers to current config and window render size. Call before rendering.
     void UpdateBuffers(bool ssao, int multisample);
-    /// Render a view and blit to backbuffer, and leave the backbuffer bound for UI and debug rendering.
+    /// Render a view to intermediate buffers as necessary and blit to backbuffer, and leave the backbuffer bound for UI and debug rendering.
     void Render(View* view);
 
 private:
@@ -39,8 +39,8 @@ private:
     AutoPtr<Texture> depthResolveBuffer;
     AutoPtr<Texture> ssaoTexture;
 
-    RefPtr<Shader> ssaoShader;
-    RefPtr<Shader> ssaoBlurShader;
+    RefPtr<ShaderProgram> ssaoProgram;
+    RefPtr<ShaderProgram> ssaoBlurProgram;
 
     bool ssao;
     int multisample;

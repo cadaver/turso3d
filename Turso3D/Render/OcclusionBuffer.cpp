@@ -819,10 +819,9 @@ void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float
     if (!debugProgram)
     {
         Shader* shader = Cache::Load<Shader>("Shaders/DebugOcclusion.glsl");
-        if (shader)
-            debugProgram = shader->CreateProgram();
-        if (!debugProgram)
+        if (!shader)
             return;
+        debugProgram = shader->CreateProgram();
     }
 
     if (!debugTexture)
@@ -838,7 +837,7 @@ void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float
 
     Gfx::SetViewport(viewport);
     Gfx::SetRenderState(BLEND_REPLACE, CULL_NONE, CMP_ALWAYS, true, false);
-    debugProgram->Bind();
+    Gfx::SetProgram(debugProgram);
     // Parameters to convert depth back to linear for visualization: q, near, far, orthographic
     float q = orthographic ? 0.0f : farClip / (farClip - nearClip);
     Gfx::SetUniform(debugProgram, "depthParameters", Vector4(q, nearClip, farClip, orthographic ? 1.0f : 0.0f));

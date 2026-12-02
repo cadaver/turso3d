@@ -11,6 +11,7 @@
 
 class FrameBuffer;
 class Light;
+class ShaderProgram;
 class Texture;
 struct CollectShadowBatchesTask;
 struct ProcessDirLightCastersTask;
@@ -56,7 +57,7 @@ struct ShadowView
     bool render;
 };
 
-/// Shadow texture collection (one for dir.light, one for the rest). Supply to View::Update() to enable shadow rendering.
+/// Shadow texture collection (one for directional light, another for the rest). Supply to View::Update() to enable shadow rendering.
 class ShadowMap
 {
 public:
@@ -67,11 +68,15 @@ public:
     void Init(int cascadeSize, int atlasSize, TextureFormat format);
     /// Clear the atlas allocations. Called by View each frame before shadow allocation.
     void Reset();
+    /// Render a debug view of the shadow textures to a viewport in the current framebuffer. The viewport's width should be 3x the height (2 cascades, 1 atlas.)
+    void RenderDebug(const IntRect& viewport);
+
     bool IsInitialized() const;
 
     AutoPtr<FrameBuffer> buffers[2];
     AutoPtr<Texture> textures[2];
     AreaAllocator allocators[2];
+    RefPtr<ShaderProgram> debugProgram;
 };
 
 /// %Light drawable, can be a directional, point or spot light and optionally render shadows.

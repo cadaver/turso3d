@@ -50,8 +50,11 @@ ViewBuffer::ViewBuffer() :
     noiseTexture->Define(TEX_2D, IntVector2(4, 4), FMT_RGBA8, 1, 1, &noiseDataLevel);
     noiseTexture->DefineSampler(FILTER_POINT);
 
-    ssaoShader = Cache::Load<Shader>("Shaders/SSAO.glsl");
-    ssaoBlurShader = Cache::Load<Shader>("Shaders/SSAOBlur.glsl");
+    Shader* ssaoShader = Cache::Load<Shader>("Shaders/SSAO.glsl");
+    Shader* ssaoBlurShader = Cache::Load<Shader>("Shaders/SSAOBlur.glsl");
+
+    ssaoProgram = ssaoShader ? ssaoShader->CreateProgram() : nullptr;
+    ssaoBlurProgram = ssaoBlurShader ? ssaoBlurShader->CreateProgram() : nullptr;
 }
 
 ViewBuffer::~ViewBuffer()
@@ -72,7 +75,7 @@ void ViewBuffer::UpdateBuffers(bool ssao_, int multisample_)
     ssao = ssao_;
     multisample = Max(multisample_, 1);
 
-    if (!ssaoShader || !ssaoBlurShader)
+    if (!ssaoProgram || !ssaoBlurProgram)
         ssao = false;
 
     if (colorBuffer->Width() != width || colorBuffer->Height() != height || colorBuffer->Multisample() != multisample)
@@ -148,15 +151,14 @@ void ViewBuffer::Render(View* view)
         if (multisample > 1)
             Gfx::Blit(msaaResolveDestFbo, IntRect(0, 0, width, height), msaaResolveSrcFbo, IntRect(0, 0, width, height), true, true, FILTER_POINT);
 
-        ShaderProgram* program = ssaoShader->CreateProgram(); // Returns cached if already created
         Gfx::SetFrameBuffer(ssaoFbo);
         Gfx::SetViewport(IntRect(0, 0, ssaoTexture->Width(), ssaoTexture->Height()));
-        Gfx::SetProgram(program);
-        Gfx::SetUniform(program, "noiseInvSize", Vector2(ssaoTexture->Width() / 4.0f, ssaoTexture->Height() / 4.0f));
-        Gfx::SetUniform(program, "screenInvSize", Vector2(1.0f / colorBuffer->Width(), 1.0f / colorBuffer->Height()));
-        Gfx::SetUniform(program, "frustumSize", Vector4(farVec, (float)height / (float)width));
-        Gfx::SetUniform(program, "aoParameters", ssaoParameters);
-        Gfx::SetUniform(program, "depthReconstruct", Vector2(farClip / (farClip - nearClip), -nearClip / (farClip - nearClip)));
+        Gfx::SetProgram(ssaoProgram);
+        Gfx::SetUniform(ssaoProgram, "noiseInvSize", Vector2(ssaoTexture->Width() / 4.0f, ssaoTexture->Height() / 4.0f));
+        Gfx::SetUniform(ssaoProgram, "screenInvSize", Vector2(1.0f / colorBuffer->Width(), 1.0f / colorBuffer->Height()));
+        Gfx::SetUniform(ssaoProgram, "frustumSize", Vector4(farVec, (float)height / (float)width));
+        Gfx::SetUniform(ssaoProgram, "aoParameters", ssaoParameters);
+        Gfx::SetUniform(ssaoProgram, "depthReconstruct", Vector2(farClip / (farClip - nearClip), -nearClip / (farClip - nearClip)));
         Gfx::SetTexture(0, multisample > 1 ? depthResolveBuffer : depthStencilBuffer);
         Gfx::SetTexture(1, multisample > 1 ? normalResolveBuffer : normalBuffer);
         Gfx::SetTexture(2, noiseTexture);
@@ -165,11 +167,10 @@ void ViewBuffer::Render(View* view)
         Gfx::SetTexture(1, nullptr);
         Gfx::SetTexture(2, nullptr);
 
-        program = ssaoBlurShader->CreateProgram(); // Returns cached if already created
         Gfx::SetFrameBuffer(viewFbo);
         Gfx::SetViewport(fullRect);
-        Gfx::SetProgram(program);
-        Gfx::SetUniform(program, "blurInvSize", Vector2(1.0f / ssaoTexture->Width(), 1.0f / ssaoTexture->Height()));
+        Gfx::SetProgram(ssaoBlurProgram);
+        Gfx::SetUniform(ssaoBlurProgram, "blurInvSize", Vector2(1.0f / ssaoTexture->Width(), 1.0f / ssaoTexture->Height()));
         Gfx::SetTexture(0, ssaoTexture);
         Gfx::SetRenderState(BLEND_SUBTRACT, CULL_NONE, CMP_ALWAYS, true, false);
         Gfx::DrawQuad();

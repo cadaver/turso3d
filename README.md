@@ -35,6 +35,7 @@ For a web build, have the Emscripten SDK environment prepared before invoking CM
 - 4 toggle renderer debug draw
 - 5 toggle physics debug draw
 - 6 toggle occlusion debug draw
+- 7 toggle shadowmap debug draw
 - F toggle windowed and borderless fullscreen
 - M toggle between 4x MSAA and no MSAA
 - V toggle vsync

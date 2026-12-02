@@ -10,7 +10,10 @@
 #include "../Math/Polyhedron.h"
 #include "../Gfx/FrameBuffer.h"
 #include "../Gfx/Gfx.h"
+#include "../Gfx/Shader.h"
+#include "../Gfx/ShaderProgram.h"
 #include "../Gfx/Texture.h"
+#include "../Resource/Cache.h"
 #include "../Scene/Node.h"
 
 #include <tracy/Tracy.hpp>
@@ -29,6 +32,7 @@ static const float DEFAULT_SHADOW_MIN_VIEW = 10.0f;
 static const float DEFAULT_SHADOW_CULL_SIZE = 3.0f;
 static const float DEFAULT_DEPTH_BIAS = 2.0f;
 static const float DEFAULT_SLOPESCALE_BIAS = 1.5f;
+static const float PERSPECTIVE_SHADOW_NEARCLIP = 0.02f;
 
 static const Quaternion pointLightFaceRotations[] =
 {
@@ -112,6 +116,30 @@ void ShadowMap::Reset()
         if (textures[i])
             allocators[i].Reset(textures[i]->Width(), textures[i]->Height(), 0, 0, false);
     }
+}
+
+void ShadowMap::RenderDebug(const IntRect& viewport)
+{
+    if (!debugProgram)
+    {
+        Shader* shader = Cache::Load<Shader>("Shaders/DebugShadow.glsl");
+        if (!shader)
+            return;
+        debugProgram = shader->CreateProgram();
+    }
+
+    IntRect cascadeViewport(viewport.left, viewport.top, viewport.right - viewport.Width() / 3, viewport.bottom);
+    IntRect atlasViewport(cascadeViewport.right, viewport.top, viewport.right, viewport.bottom);
+    
+    Gfx::SetViewport(cascadeViewport);
+    Gfx::SetRenderState(BLEND_REPLACE, CULL_NONE, CMP_ALWAYS, true, false);
+    Gfx::SetProgram(debugProgram);
+    Gfx::SetTexture(0, textures[0]);
+    Gfx::DrawQuad();
+    Gfx::SetViewport(atlasViewport);
+    Gfx::SetTexture(0, textures[1]);
+    Gfx::DrawQuad();
+    Gfx::SetTexture(0, nullptr);
 }
 
 bool ShadowMap::IsInitialized() const
@@ -518,7 +546,7 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
             view.shadowCamera.SetFov(90.0f);
             view.shadowCamera.SetZoom(1.0f); // Will be corrected later to prevent edge artifacts
             view.shadowCamera.SetFarClip(Range());
-            view.shadowCamera.SetNearClip(Range() * 0.01f);
+            view.shadowCamera.SetNearClip(Range() * PERSPECTIVE_SHADOW_NEARCLIP);
             view.shadowCamera.SetOrthographic(false);
             view.shadowCamera.SetAspectRatio(1.0f);
             break;
@@ -528,7 +556,7 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
             view.shadowCamera.SetFov(fov);
             view.shadowCamera.SetZoom(1.0f);
             view.shadowCamera.SetFarClip(Range());
-            view.shadowCamera.SetNearClip(Range() * 0.01f);
+            view.shadowCamera.SetNearClip(Range() * PERSPECTIVE_SHADOW_NEARCLIP);
             view.shadowCamera.SetOrthographic(false);
             view.shadowCamera.SetAspectRatio(1.0f);
             break;
@@ -619,7 +647,7 @@ void Light::FinalizeShadowViews()
                 if (!i)
                 {
                     Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
-                    float nearClip = Range() * 0.01f;
+                    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
                     float farClip = Range();
                     float q = farClip / (farClip - nearClip);
                     float r = -q * nearClip;

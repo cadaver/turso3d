@@ -1,7 +1,5 @@
 #ifdef COMPILEVS
 
-uniform mat4 worldViewProjMatrix;
-
 in vec3 position;
 in vec2 texCoord;
 
@@ -22,8 +20,9 @@ uniform sampler2D diffuseTex0;
 
 void vert()
 {
-    vTexCoord = texCoord;
-    gl_Position = vec4(position, 1.0) * worldViewProjMatrix;
+    // The shadow map appears flipped if sampled directly. Flip v coordinate now
+    vTexCoord = vec2(texCoord.x, 1.0 - texCoord.y);
+    gl_Position = vec4(position, 1.0);
 }
 
 void frag()
