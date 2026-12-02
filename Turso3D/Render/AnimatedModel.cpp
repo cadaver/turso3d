@@ -71,9 +71,10 @@ void AnimatedModel::Update(float deltaTime)
 
 AnimationState* AnimatedModel::AddAnimationState(Animation* animation)
 {
-    if (!animation || !rootBone)
-        return nullptr;
+    if (!rootBone)
+        animation = nullptr;
 
+    // If the animation is null or there are no bones, create one inactive state and return it to reduce possibility of game logic crashes on missing resources
     for (auto it = animationStates.begin(); it != animationStates.end(); ++it)
     {
         if ((*it)->GetAnimation() == animation)

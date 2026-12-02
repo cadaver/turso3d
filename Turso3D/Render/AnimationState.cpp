@@ -95,7 +95,7 @@ void AnimationState::SetTargetWeight(float target, float fadeTime)
 
 void AnimationState::SetTime(float time_)
 {
-    time = Clamp(time_, 0.0f, animation->Length());
+    time = Clamp(time_, 0.0f, animation ? animation->Length() : 0.0f);
 }
 
 void AnimationState::SetSpeed(float speed_)
@@ -176,11 +176,14 @@ size_t AnimationState::FindTrackIndex(StringHash nameHash) const
 
 float AnimationState::Length() const
 {
-    return animation->Length();
+    return animation ? animation->Length() : 0.0f;
 }
 
 void AnimationState::Update(float deltaTime)
 {
+    if (!animation)
+        return;
+
     if (weightSpeed != 0.0f)
         UpdateTargetWeight(weightSpeed * deltaTime);
 
@@ -192,7 +195,7 @@ void AnimationState::Update(float deltaTime)
 
 void AnimationState::UpdateTime(float delta)
 {
-    float length = animation->Length();
+    float length = animation ? animation->Length() : 0.0f;
     if (delta == 0.0f || length == 0.0f)
         return;
 

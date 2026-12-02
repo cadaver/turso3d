@@ -26,7 +26,7 @@ public:
     /// Reset bones to their initial pose, then update and apply all animation states from first to last. Is not called automatically, but needs to be driven e.g. by a logic component's update.
     void Update(float deltaTime);
 
-    /// Add an animation state, or return the existing state for the animation. Return null if no model with bones is set.
+    /// Add an animation state, or return the existing state for the animation. If the animation is null or there is no skinned model set, return an inactive state.
     AnimationState* AddAnimationState(Animation* animation);
     void RemoveAnimationState(size_t index);
     void RemoveAnimationState(AnimationState* state);

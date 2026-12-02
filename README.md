@@ -51,5 +51,7 @@ For a web build, have the Emscripten SDK environment prepared before invoking CM
 - F toggle windowed and borderless fullscreen
 - ESC exit
 
-<a href="https://cadaver.github.io/turso3d/Turso3DTest.html">Web test build of Turso3DTest</a>
-<a href="https://cadaver.github.io/turso3d/NinjaSnowWar.html">Web test build of NinjaSnowWar</a>
+## Web test builds
+
+<a href="https://cadaver.github.io/turso3d/Turso3DTest.html">Turso3DTest</a><br>
+<a href="https://cadaver.github.io/turso3d/NinjaSnowWar.html">NinjaSnowWar</a><br>
