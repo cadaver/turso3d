@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <new>
 
 /// Small array template class that can use either inline or heap storage.

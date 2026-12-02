@@ -23,6 +23,7 @@
 
 #include <tracy/Tracy.hpp>
 #include <algorithm>
+#include <cstring>
 
 static const uint32_t MIN_COPYDRAWABLEDATA_TASK_SIZE = 16;
 static const uint32_t MIN_SORTBATCHES_TASK_SIZE = 16;
