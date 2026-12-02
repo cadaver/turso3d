@@ -18,7 +18,7 @@ public:
 
     /// Perform application and subsystem initialization. Command line arguments are supplied. Return true on success and false on a fatal error that should not proceed to the main loop.
     virtual bool Init(const std::vector<std::string>& /*args*/) { return true; }
-    /// Execute one frame of the main loop; should end in a call to Gfx::Present(). Return true as long as should continue to run.
+    /// Execute one frame of the main loop; should end in a call to Gfx::Present(). Return true if should continue to run.
     virtual bool RunFrame() { return false; }
     /// Perform application and subsystem uninitialization.
     virtual void Uninit() {}

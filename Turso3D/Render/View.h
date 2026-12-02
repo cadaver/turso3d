@@ -77,11 +77,11 @@ public:
 
     /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer. Updates the scene's octree first.
     void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr);
-    /// Render shadowcasters. Shadow views that have stayed static from last frame are not re-rendered unnecessarily. Re-bind your main view framebuffer afterward.
+    /// Upload per-object data and render shadowcasters. Shadow views that have stayed static from last frame are skipped. Re-bind your main framebuffer afterward.
     void RenderShadowMaps(float depthBiasMul = 1.0f, float slopeScaleBiasMul = 1.0f);
     /// Render both opaque and transparent batches sequentially to the same framebuffer.
     void Render();
-    /// Clear to fog color and render opaque batches. Must be rendered first before transparencies, as this uploads the light and per-object data.
+    /// Upload per-object data (if not uploaded by shadow rendering) and light data, clear to fog color and render opaque batches. Must be rendered first before transparencies, as otherwise light data is not current.
     void RenderOpaque();
     /// Render transparent batches separately.
     void RenderAlpha();

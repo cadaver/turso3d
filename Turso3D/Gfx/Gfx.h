@@ -51,7 +51,7 @@ namespace Gfx
     void SetViewport(IntRect viewRect);
     /// Set scissor rect in framebuffer pixels with top-left origin. A zero rect disables scissor test.
     void SetScissor(const IntRect& scissorRect);
-    /// Clear current framebuffer. A zero rect clears whole. Will use and reset the scissor test; re-enable scissor test afterward if needed.
+    /// Clear current framebuffer. A zero rect clears it whole. Uses and resets the scissor test; re-enable scissor test afterward if needed.
     void Clear(bool clearColor = true, bool clearDepth = true, const IntRect& clearRect = IntRect::ZERO, const Color& backgroundColor = Color::BLACK);
     /// Copy a rectangle between framebuffers. Null framebuffer is the window backbuffer. Unlike viewport and scissor, the rectangles use OpenGL bottom-left origin. Leaves the destination bound for rendering.
     void Blit(FrameBuffer* dest, const IntRect& destRect, FrameBuffer* src, const IntRect& srcRect, bool blitColor, bool blitDepth, TextureFilterMode filter);

@@ -79,13 +79,13 @@ void Scene::Register()
 
 bool Scene::Load(Stream& source)
 {
+    ZoneScoped;
+
     if (InPostUpdate())
     {
         LOGERROR("Can not load scene during threaded PostUpdate");
         return false;
     }
-
-    ZoneScoped;
 
     LOGINFO("Loading scene from " + source.Name());
 
@@ -144,13 +144,13 @@ bool Scene::Save(Stream& dest)
 
 bool Scene::LoadJSON(Stream& source)
 {
+    ZoneScoped;
+
     if (InPostUpdate())
     {
         LOGERROR("Can not load scene during threaded PostUpdate");
         return false;
     }
-
-    ZoneScoped;
 
     LOGINFO("Loading scene from " + source.Name());
 
@@ -247,13 +247,13 @@ Node* Scene::InstantiateJSON(Stream& source)
 
 void Scene::Update(float deltaTime)
 {
+    ZoneScoped;
+
     if (InPostUpdate())
     {
         LOGERROR("Can not start new scene update during threaded PostUpdate");
         return;
     }
-
-    ZoneScoped;
 
     deltaTime = Min(deltaTime, maxDeltaTime);
 
@@ -347,6 +347,8 @@ void Scene::RemoveNode(Node* node, bool immediate)
 
 bool Scene::Clear()
 {
+    ZoneScoped;
+
     if (InPostUpdate())
     {
         LOGERROR("Can not clear scene during threaded PostUpdate");

@@ -109,6 +109,11 @@ void Ninja::Init()
     dieState->SetSpeed(0.5f);
     attackState = characterModel->AddAnimationState(Cache::Load<Animation>("Ninja_Attack1.ani"));
 
+    // Set idle to full weight and do initial animation update now to not render in base pose on the first frame
+    // (otherwise animation updates only in threaded post-update after rendering)
+    idleState->SetWeight(1.0f);
+    characterModel->Update(0.0f);
+
     SetUpdateMode(UPDATE_MAIN_AND_WORKER_POST);
 
     // Set initial aim
