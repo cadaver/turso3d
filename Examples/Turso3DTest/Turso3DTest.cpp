@@ -202,6 +202,7 @@ public:
 
         Input::SetMouseRelative(true);
 
+        frameTimer.Reset();
         return true;
     }
 

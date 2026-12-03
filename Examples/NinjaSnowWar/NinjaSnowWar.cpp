@@ -114,6 +114,7 @@ public:
         music.Play(Cache::Load<AudioFile>("Ninja Gods.ogg"), true);
         music.SetGain(0.5f);
 
+        frameTimer.Reset();
         return true;
     }
 
