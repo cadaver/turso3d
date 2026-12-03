@@ -30,9 +30,14 @@ static const float DEFAULT_SHADOW_MAX_STRENGTH = 0.0f;
 static const float DEFAULT_SHADOW_QUANTIZE = 0.5f;
 static const float DEFAULT_SHADOW_MIN_VIEW = 10.0f;
 static const float DEFAULT_SHADOW_CULL_SIZE = 3.0f;
-static const float DEFAULT_DEPTH_BIAS = 2.0f;
+static const float DEFAULT_DEPTH_BIAS = 4.0f;
 static const float DEFAULT_SLOPESCALE_BIAS = 1.5f;
 static const float PERSPECTIVE_SHADOW_NEARCLIP = 0.02f;
+// Margin in texels from the directional light cascade edges where the cascade is not sampled, to keep the shadow filter footprint inside the cascade.
+static const float DIR_SHADOW_UV_MARGIN = 2.0f;
+// Padding in texels added around the area a directional light cascade must cover. Accounts for the UV margin and texel snapping.
+static const float DIR_SHADOW_PADDING = DIR_SHADOW_UV_MARGIN + 1.0f;
+static const Vector4 EMPTY_UV_RECT(1.0f, 1.0f, 0.0f, 0.0f);
 
 static const Quaternion pointLightFaceRotations[] =
 {
@@ -390,7 +395,12 @@ void Light::RenderDebug(DebugRenderer* debug) const
     if (lightType == LIGHT_SPOT)
         debug->AddFrustum(WorldFrustum(), color, false);
     else if (lightType == LIGHT_POINT)
-        debug->AddSphere(WorldSphere(), color, false);
+    {
+        for (size_t i = 0; i < shadowViews.size(); ++i)
+        {
+            debug->AddFrustum(shadowViews[i].shadowCamera.WorldFrustum(), color, false);
+        }
+    }
 }
 
 void Light::PostTransformUpdate(uint32_t threadIndex)
@@ -526,19 +536,22 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
             view.shadowCamera.SetFarClip(shadowBox.max.z);
 
             Vector3 center = shadowBox.Center();
-            Vector3 size = shadowBox.Size();
+            Vector3 boxSize = shadowBox.Size();
+            // Final shadow map size is not known yet, estimate from the requested size and the cascade texture size
+            float texels = (float)Min(shadowMapSize, shadowTexture->Height());
+            Vector2 size(DirShadowViewSize(boxSize.x, texels), DirShadowViewSize(boxSize.y, texels));
 
-            size.x = ceilf(sqrtf(size.x / shadowQuantize));
-            size.y = ceilf(sqrtf(size.y / shadowQuantize));
-            size.x = Max(size.x * size.x * shadowQuantize, shadowMinView);
-            size.y = Max(size.y * size.y * shadowQuantize, shadowMinView);
-
-            view.shadowCamera.SetOrthoSize(Vector2(size.x, size.y));
+            view.shadowCamera.SetOrthoSize(size);
             view.shadowCamera.SetZoom(1.0f);
 
             // Center shadow camera to the view space bounding box
             Vector3 adjust(center.x, center.y, 0.0f);
             view.shadowCamera.Translate(shadowCameraRot * adjust);
+
+            // Store the shadowcaster collection rect in light rotated space for focusing and cascade selection later
+            Vector3 rotatedPos = shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition();
+            view.collectMin = Vector2(rotatedPos.x, rotatedPos.y) - 0.5f * size;
+            view.collectMax = Vector2(rotatedPos.x, rotatedPos.y) + 0.5f * size;
         }
         break;
 
@@ -564,7 +577,8 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
         }
 
         // Early check to make sure the shadow camera is within main frustum; otherwise can skip render
-        if (mainCameraFrustum.IsInsideFast(view.shadowCamera.WorldFrustum()))
+        // On the frame a light comes back into the view, all views must be rendered due to possible stale content
+        if (shadowRect == IntRect::ZERO || mainCameraFrustum.IsInsideFast(view.shadowCamera.WorldFrustum()))
         {
             view.render = true;
             // Shadowcasters are sorted coarsely front-to-back from the light: along the light direction for directional light, otherwise by distance from the light.
@@ -586,17 +600,17 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
         if (!shadowViews[i].render)
             continue;
 
-        // Use only 1 task for point light. Otherwise task per split
-        if (!i || lightType != LIGHT_POINT)
-        {
-            if (taskIdx >= shadowTasks.size())
-                shadowTasks.push_back(new CollectShadowBatchesTask());
+        if (taskIdx >= shadowTasks.size())
+            shadowTasks.push_back(new CollectShadowBatchesTask());
 
-            CollectShadowBatchesTask* task = GetFreeTask(shadowTasks, taskIdx++);
-            task->view = &shadowViews[i];
-            task->octree = scene->GetOctree();
-            Tasks::Queue(task);
-        }
+        // Use only 1 task for point light, which always operates on the first face's view, even if that face itself is not rendered. Otherwise task per split
+        CollectShadowBatchesTask* task = GetFreeTask(shadowTasks, taskIdx++);
+        task->view = &shadowViews[lightType == LIGHT_POINT ? 0 : i];
+        task->octree = scene->GetOctree();
+        Tasks::Queue(task);
+
+        if (lightType == LIGHT_POINT)
+            break;
     }
 }
 
@@ -612,12 +626,15 @@ void Light::FinalizeShadowViews()
     for (size_t i = 0; i < shadowViews.size(); ++i)
     {
         ShadowView& view = shadowViews[i];
+        // Directional light cascades are not sampled unless they are finalized below
+        view.uvRect = EMPTY_UV_RECT;
+
         if (!shadowMap)
             view.render = false;
 
         if (!view.render)
             continue;
-        
+
         Matrix4 oldShadowMatrix = view.shadowMatrix;
         int actualShadowMapSize = ActualShadowMapSize();
 
@@ -625,19 +642,69 @@ void Light::FinalizeShadowViews()
         {
         case LIGHT_DIRECTIONAL:
             {
+                // If there are no shadowcasters, the cascade does not need to be rendered or sampled.
+                // Force re-render once shadowcasters appear again
+                if (view.drawables.empty())
+                {
+                    view.render = false;
+                    view.lastRenderFrame = 0;
+                    view.lastNumDrawables = 0;
+                    continue;
+                }
+
                 IntVector2 topLeft(shadowRect.left, shadowRect.top);
                 if (i & 1)
                     topLeft.x += actualShadowMapSize;
                 view.viewport = IntRect(topLeft.x, topLeft.y, topLeft.x + actualShadowMapSize, topLeft.y + actualShadowMapSize);
 
-                // Snap to whole texels
-                Quaternion shadowCameraRot = view.shadowCamera.WorldTransform().Rotation();
+                Quaternion shadowCameraRot = view.shadowCamera.WorldRotation();
                 Vector3 viewPos(shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition());
-                float invSize = 1.0f / actualShadowMapSize;
                 Vector2 size(view.shadowCamera.OrthoSize() * view.shadowCamera.AspectRatio(), view.shadowCamera.OrthoSize());
+
+                // Focus on the shadowcasters: receivers outside their light space XY extents can not be in shadow
+                Matrix3 lightRot = shadowCameraRot.Inverse().RotationMatrix();
+                Vector2 casterMin(M_MAX_FLOAT, M_MAX_FLOAT);
+                Vector2 casterMax(-M_MAX_FLOAT, -M_MAX_FLOAT);
+
+                for (auto it = view.drawables.begin(); it != view.drawables.end(); ++it)
+                {
+                    const BoundingBox& box = scene->worldBounds[(*it)->Id()];
+                    Vector3 center = lightRot * box.Center();
+                    Vector3 halfExt = box.HalfSize();
+                    float hx = Abs(lightRot.m00) * halfExt.x + Abs(lightRot.m01) * halfExt.y + Abs(lightRot.m02) * halfExt.z;
+                    float hy = Abs(lightRot.m10) * halfExt.x + Abs(lightRot.m11) * halfExt.y + Abs(lightRot.m12) * halfExt.z;
+                    casterMin.x = Min(casterMin.x, center.x - hx);
+                    casterMin.y = Min(casterMin.y, center.y - hy);
+                    casterMax.x = Max(casterMax.x, center.x + hx);
+                    casterMax.y = Max(casterMax.y, center.y + hy);
+                }
+
+                Vector2 focusMin(Max(casterMin.x, view.collectMin.x), Max(casterMin.y, view.collectMin.y));
+                Vector2 focusMax(Min(casterMax.x, view.collectMax.x), Min(casterMax.y, view.collectMax.y));
+
+                // Shrink the view per axis only if the quantized size becomes smaller, to not lose resolution from padding & quantization
+                float texels = (float)actualShadowMapSize;
+                float focusSizeX = DirShadowViewSize(Max(focusMax.x - focusMin.x, 0.0f), texels);
+                float focusSizeY = DirShadowViewSize(Max(focusMax.y - focusMin.y, 0.0f), texels);
+                if (focusSizeX < size.x)
+                {
+                    size.x = focusSizeX;
+                    viewPos.x = 0.5f * (focusMin.x + focusMax.x);
+                }
+                if (focusSizeY < size.y)
+                {
+                    size.y = focusSizeY;
+                    viewPos.y = 0.5f * (focusMin.y + focusMax.y);
+                }
+
+                // Snap to whole texels
+                float invSize = 1.0f / actualShadowMapSize;
                 Vector2 texelSize(size.x * invSize, size.y * invSize);
-                Vector3 snap(-fmodf(viewPos.x, texelSize.x), -fmodf(viewPos.y, texelSize.y), 0.0f);
-                view.shadowCamera.Translate(shadowCameraRot * snap);
+                viewPos.x -= fmodf(viewPos.x, texelSize.x);
+                viewPos.y -= fmodf(viewPos.y, texelSize.y);
+
+                view.shadowCamera.SetOrthoSize(size);
+                view.shadowCamera.SetWorldTransform(shadowCameraRot * viewPos, shadowCameraRot);
             }
             break;
 
@@ -652,28 +719,8 @@ void Light::FinalizeShadowViews()
                 // Adjust zoom now when shadow map size known, to counteract virtual cube edge issues
                 view.shadowCamera.SetZoom((float)(actualShadowMapSize - 4) / (float)actualShadowMapSize);
 
-                if (!i)
-                {
-                    Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
-                    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
-                    float farClip = Range();
-                    float q = farClip / (farClip - nearClip);
-                    float r = -q * nearClip;
-
-                    Matrix4& shadowMatrix = view.shadowMatrix;
-                    shadowMatrix.m00 = actualShadowMapSize / textureSize.x;
-                    shadowMatrix.m01 = actualShadowMapSize / textureSize.y;
-                    shadowMatrix.m02 = (float)shadowRect.left / textureSize.x;
-                    shadowMatrix.m03 = (textureSize.y - (float)shadowRect.bottom) / textureSize.y;
-                    shadowMatrix.m10 = view.shadowCamera.Zoom();
-                    shadowMatrix.m11 = q;
-                    shadowMatrix.m12 = r;
-                }
-                else
-                {
-                    // Shadow matrix for the rest of the cubemap sides is copied from the first
-                    view.shadowMatrix = shadowViews[0].shadowMatrix;
-                }
+                // All faces share the same shadow parameters. Calculate for each, as the first face may not be rendered
+                view.shadowMatrix = PointShadowMatrix();
             }
             break;
 
@@ -724,7 +771,37 @@ void Light::FinalizeShadowViews()
             view.shadowMatrix = oldShadowMatrix;
             view.render = false;
         }
+
+        // For directional light, calculate the UV rect where the cascade is valid for sampling: the intersection of the shadowcaster collection rect
+        // and the cascade viewport, shrunk by a margin to keep the filter footprint inside the viewport
+        if (lightType == LIGHT_DIRECTIONAL)
+        {
+            Quaternion shadowCameraRot = view.shadowCamera.WorldRotation();
+            Vector4 p0 = view.shadowMatrix * Vector4(shadowCameraRot * Vector3(view.collectMin, 0.0f), 1.0f);
+            Vector4 p1 = view.shadowMatrix * Vector4(shadowCameraRot * Vector3(view.collectMax, 0.0f), 1.0f);
+
+            float width = (float)shadowTexture->Width();
+            float height = (float)shadowTexture->Height();
+            float marginX = DIR_SHADOW_UV_MARGIN / width;
+            float marginY = DIR_SHADOW_UV_MARGIN / height;
+
+            view.uvRect = Vector4(
+                Max(Min(p0.x, p1.x), (float)view.viewport.left / width + marginX),
+                Max(Min(p0.y, p1.y), (height - (float)view.viewport.bottom) / height + marginY),
+                Min(Max(p0.x, p1.x), (float)view.viewport.right / width - marginX),
+                Min(Max(p0.y, p1.y), (height - (float)view.viewport.top) / height - marginY)
+            );
+        }
     }
+}
+
+float Light::DirShadowViewSize(float size, float texels) const
+{
+    // Pad so that the original area stays inside the sampling margin after texel snapping
+    size *= texels / Max(texels - 2.0f * DIR_SHADOW_PADDING, 1.0f);
+    // Quantize to reduce shimmering
+    float steps = ceilf(sqrtf(size / shadowQuantize));
+    return Max(steps * steps * shadowQuantize, shadowMinView);
 }
 
 void Light::FillData(LightData& data) const
@@ -737,10 +814,32 @@ void Light::FillData(LightData& data) const
     if (shadowMap)
     {
         data.shadowParameters = ShadowParameters();
-        data.shadowMatrix = shadowViews[0].shadowMatrix;
+        // Point light shadow parameters do not depend on any face being rendered this frame
+        data.shadowMatrix = lightType == LIGHT_POINT ? PointShadowMatrix() : shadowViews[0].shadowMatrix;
     }
     else
         data.shadowParameters = Vector4::ONE; // No shadows
+}
+
+Matrix4 Light::PointShadowMatrix() const
+{
+    int actualShadowMapSize = ActualShadowMapSize();
+    Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
+    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
+    float farClip = Range();
+    float q = farClip / (farClip - nearClip);
+    float r = -q * nearClip;
+
+    // Pack the atlas rect scale & offset, the face zoom and depth reconstruction parameters
+    Matrix4 shadowMatrix(Matrix4::IDENTITY);
+    shadowMatrix.m00 = actualShadowMapSize / textureSize.x;
+    shadowMatrix.m01 = actualShadowMapSize / textureSize.y;
+    shadowMatrix.m02 = (float)shadowRect.left / textureSize.x;
+    shadowMatrix.m03 = (textureSize.y - (float)shadowRect.bottom) / textureSize.y;
+    shadowMatrix.m10 = (float)(actualShadowMapSize - 4) / (float)actualShadowMapSize;
+    shadowMatrix.m11 = q;
+    shadowMatrix.m12 = r;
+    return shadowMatrix;
 }
 
 void Light::AllocateShadowRect()

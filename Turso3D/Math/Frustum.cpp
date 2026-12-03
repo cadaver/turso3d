@@ -11,14 +11,6 @@ inline Vector3 ClipEdgeZ(const Vector3& v0, const Vector3& v1, float clipZ)
     );
 }
 
-Frustum::Frustum()
-{
-    for (size_t i = 0; i < NUM_FRUSTUM_VERTICES; ++i)
-        vertices[i] = Vector3::ZERO;
-
-    UpdatePlanes();
-}
-
 void Frustum::Define(float fov, float aspectRatio, float zoom, float nearZ, float farZ, const Matrix3x4& transform)
 {
     nearZ = Max(nearZ, 0.0f);
@@ -113,6 +105,74 @@ Frustum Frustum::Transformed(const Matrix3x4& transform) const
     
     transformed.UpdatePlanes();
     return transformed;
+}
+
+/// Return the six unique edge directions of a frustum: the four side edges, and the far plane's two edge directions, which are parallel to the near plane's.
+static void FrustumEdgeDirections(const Vector3* vertices, Vector3* directions)
+{
+    for (size_t i = 0; i < 4; ++i)
+        directions[i] = vertices[i + 4] - vertices[i];
+
+    // Use the far plane, as the near plane may be degenerate to a point
+    directions[4] = vertices[5] - vertices[4];
+    directions[5] = vertices[6] - vertices[5];
+}
+
+/// Return whether all vertices are on the negative side of a plane.
+static bool AllOutside(const Plane& plane, const Vector3* vertices)
+{
+    for (size_t i = 0; i < NUM_FRUSTUM_VERTICES; ++i)
+    {
+        if (plane.Distance(vertices[i]) >= 0.0f)
+            return false;
+    }
+
+    return true;
+}
+
+Intersection Frustum::IsInsideFast(const Frustum& frustum) const
+{
+    // Separating axis test. First the face normals of both frustums: as each frustum is fully on the inner side of its own planes,
+    // a plane is a separating axis if all of the other frustum's vertices are outside it
+    for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
+    {
+        if (AllOutside(planes[i], frustum.vertices))
+            return OUTSIDE;
+    }
+
+    for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
+    {
+        if (AllOutside(frustum.planes[i], vertices))
+            return OUTSIDE;
+    }
+
+    // Then the cross products of the edge directions. Without these, frustums that are near each other's edges or corners,
+    // but not intersecting, would be reported as intersecting
+    Vector3 ownEdges[6];
+    Vector3 otherEdges[6];
+    FrustumEdgeDirections(vertices, ownEdges);
+    FrustumEdgeDirections(frustum.vertices, otherEdges);
+
+    for (size_t i = 0; i < 6; ++i)
+    {
+        float ownLengthSquared = ownEdges[i].LengthSquared();
+
+        for (size_t j = 0; j < 6; ++j)
+        {
+            Vector3 axis = ownEdges[i].CrossProduct(otherEdges[j]);
+
+            // Skip near-parallel edges, as the axis would be unreliable. Skipping an axis can only cause a false positive
+            if (axis.LengthSquared() <= 1e-10f * ownLengthSquared * otherEdges[j].LengthSquared())
+                continue;
+
+            std::pair<float, float> ownRange = Projected(axis);
+            std::pair<float, float> otherRange = frustum.Projected(axis);
+            if (ownRange.second < otherRange.first || otherRange.second < ownRange.first)
+                return OUTSIDE;
+        }
+    }
+
+    return INSIDE;
 }
 
 std::pair<float, float> Frustum::Projected(const Vector3& axis) const

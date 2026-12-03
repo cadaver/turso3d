@@ -47,8 +47,9 @@ struct PerViewUniforms
     Vector4 fogParameters;
     Vector4 dirLightDirection;
     Color dirLightColor;
-    Vector4 dirLightShadowSplits;
+    Vector4 dirLightShadowFade;
     Vector4 dirLightShadowParameters;
+    Vector4 dirLightShadowRects[2];
     Matrix4 dirLightShadowMatrices[2];
 };
 
@@ -683,14 +684,17 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
 
         if (dirLight->ShadowViews().size())
         {
-            Vector2 cascadeSplits = dirLight->ShadowCascadeSplits();
-            float firstSplit = cascadeSplits.x / farClip;
-            float secondSplit = cascadeSplits.y / farClip;
+            // Cascades are selected in the shader by UV rects, so only the shadow max distance and fade need to be passed in terms of depth
+            float maxDepth = dirLight->ShadowCascadeSplits().y / farClip;
+            float fadeStartDepth = dirLight->ShadowFadeStart() * maxDepth;
+            std::vector<ShadowView>& views = dirLight->ShadowViews();
 
-            perViewData.dirLightShadowSplits = Vector4(firstSplit, secondSplit, dirLight->ShadowFadeStart() * secondSplit, 1.0f / (secondSplit - dirLight->ShadowFadeStart() * secondSplit));
+            perViewData.dirLightShadowFade = Vector4(maxDepth, fadeStartDepth, 1.0f / (maxDepth - fadeStartDepth), 0.0f);
             perViewData.dirLightShadowParameters = dirLight->ShadowParameters();
-            perViewData.dirLightShadowMatrices[0] = dirLight->ShadowViews()[0].shadowMatrix;
-            perViewData.dirLightShadowMatrices[1] = dirLight->ShadowViews()[1].shadowMatrix;
+            perViewData.dirLightShadowRects[0] = views[0].uvRect;
+            perViewData.dirLightShadowRects[1] = views[1].uvRect;
+            perViewData.dirLightShadowMatrices[0] = views[0].shadowMatrix;
+            perViewData.dirLightShadowMatrices[1] = views[1].shadowMatrix;
         }
         else
         {

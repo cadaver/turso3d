@@ -26,7 +26,10 @@ struct Frustum
     /// Corner vertices; near plane first, then far plane.
     Vector3 vertices[NUM_FRUSTUM_VERTICES];
 
-    Frustum();
+    /// Construct intentionally undefined for performance.
+    Frustum()
+    {
+    }
 
     /// Define a perspective frustum. Vertical field of view is in degrees.
     void Define(float fov, float aspectRatio, float zoom, float nearZ, float farZ, const Matrix3x4& transform = Matrix3x4::IDENTITY);
@@ -77,46 +80,8 @@ struct Frustum
         return INSIDE;
     }
     
-    Intersection IsInsideFast(const Frustum& frustum) const
-    {
-        // Test the other frustum's corners against own planes first
-        for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
-        {
-            bool allOutside = true;
-
-            for (size_t j = 0; j < NUM_FRUSTUM_VERTICES; ++j)
-            {
-                if (planes[i].Distance(frustum.vertices[j]) >= 0.0f)
-                {
-                    allOutside = false;
-                    break;
-                }
-            }
-            
-            if (allOutside)
-                return OUTSIDE;
-        }
-
-        // Then own vertices against the other frustum
-        for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
-        {
-            bool allOutside = true;
-
-            for (size_t j = 0; j < NUM_FRUSTUM_VERTICES; ++j)
-            {
-                if (frustum.planes[i].Distance(vertices[j]) >= 0.0f)
-                {
-                    allOutside = false;
-                    break;
-                }
-            }
-            
-            if (allOutside)
-                return OUTSIDE;
-        }
-
-        return INSIDE;
-    }
+    /// Test another frustum for intersection using the separating axis theorem. Does not distinguish intersection from being inside.
+    Intersection IsInsideFast(const Frustum& frustum) const;
 
     Intersection IsInside(const BoundingBox& box) const
     {

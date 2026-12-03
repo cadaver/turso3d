@@ -62,6 +62,12 @@ float SampleShadowMap(highp sampler2DShadow shadowTex, vec4 shadowPos, vec4 para
 #endif
 }
 
+bool IsInsideShadowRect(vec4 shadowPos, vec4 rect)
+{
+    // Positions beyond the shadow camera's far clip may have shadowcasters in front of them that were not rendered
+    return all(greaterThanEqual(shadowPos.xy, rect.xy)) && all(lessThanEqual(shadowPos.xy, rect.zw)) && shadowPos.z <= 1.0;
+}
+
 void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
 {
     vec3 lightDir = dirLightDirection;
@@ -71,16 +77,26 @@ void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSp
     if (NdotL <= 0.0)
         return;
 
-    vec4 shadowSplits = dirLightShadowSplits;
+    vec4 shadowFade = dirLightShadowFade;
     vec4 shadowParameters = dirLightShadowParameters;
 
-    if (shadowParameters.z < 1.0 && worldPos.w < shadowSplits.y)
+    if (shadowParameters.z < 1.0 && worldPos.w < shadowFade.x)
     {
-        int matIndex = worldPos.w > shadowSplits.x ? 1 : 0;
+        // Select the cascade by whether the position is inside its valid UV rect, preferring the near cascade.
+        // Outside both, the position is not covered by any shadowcaster
+        vec4 shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[0];
+        bool inside = IsInsideShadowRect(shadowPos, dirLightShadowRects[0]);
+        if (!inside)
+        {
+            shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[1];
+            inside = IsInsideShadowRect(shadowPos, dirLightShadowRects[1]);
+        }
 
-        mat4 shadowMatrix = dirLightShadowMatrices[matIndex];
-        float shadowFade = shadowParameters.z + clamp((worldPos.w - shadowSplits.z) * shadowSplits.w, 0.0, 1.0);
-        NdotL *= clamp(shadowFade + SampleShadowMap(dirShadowTex8, vec4(worldPos.xyz, 1.0) * shadowMatrix, shadowParameters), 0.0, 1.0);
+        if (inside)
+        {
+            float fade = shadowParameters.z + clamp((worldPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
+            NdotL *= clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
+        }
     }
 
     diffuseLight += NdotL * lightColor.rgb * matDiffColor.rgb;

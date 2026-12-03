@@ -10,8 +10,9 @@ layout(std140) uniform PerViewData0
     uniform vec2 fogParameters;
     uniform vec3 dirLightDirection;
     uniform vec4 dirLightColor;
-    uniform vec4 dirLightShadowSplits;
+    uniform vec4 dirLightShadowFade;
     uniform vec4 dirLightShadowParameters;
+    uniform vec4 dirLightShadowRects[2];
     uniform mat4x4 dirLightShadowMatrices[2];
 };
 

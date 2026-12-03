@@ -48,6 +48,11 @@ struct ShadowView
     IntRect viewport;
     Camera shadowCamera;
     Matrix4 shadowMatrix;
+    /// Directional light only: rect in shadow texture UV coordinates (min xy, max xy) where the cascade can be sampled. Empty (min > max) if the cascade should not be sampled.
+    Vector4 uvRect;
+    /// Directional light only: XY rect in light rotated space (no translation) used for shadowcaster collection.
+    Vector2 collectMin;
+    Vector2 collectMax;
     float splitMinZ;
     float splitMaxZ;
     uint32_t lastNumDrawables;
@@ -176,6 +181,10 @@ public:
 
 private:
     void AllocateShadowRect();
+    /// Return point light shadow parameters packed in a matrix for shaders. Requires an allocated shadow rect.
+    Matrix4 PointShadowMatrix() const;
+    /// Return directional light shadow view size along one axis from the size of the area to cover, including padding for texel snapping and filtering, and quantization.
+    float DirShadowViewSize(float size, float texels) const;
     void SetLightTypeAttr(int type);
     int LightTypeAttr() const;
 
