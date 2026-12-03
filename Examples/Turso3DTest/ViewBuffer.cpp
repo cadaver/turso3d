@@ -46,7 +46,7 @@ ViewBuffer::ViewBuffer() :
     }
 
     ImageLevel noiseDataLevel(IntVector2(4, 4), FMT_RGBA8, &noiseData[0]);
-    noiseTexture = new Texture();
+    noiseTexture = Texture::Allocate();
     noiseTexture->Define(TEX_2D, IntVector2(4, 4), FMT_RGBA8, 1, 1, &noiseDataLevel);
     noiseTexture->DefineSampler(FILTER_POINT);
 

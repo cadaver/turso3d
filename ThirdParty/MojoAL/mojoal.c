@@ -285,6 +285,16 @@ static void ungrab_api_lock(void)
     SDL_UnlockMutex(api_lock);
 }
 
+// Turso3D modification: fix leak on shutdown
+static void uninit_api_lock(void)
+{
+    if (api_lock)
+    {
+        SDL_DestroyMutex(api_lock);
+        api_lock = NULL;
+    }
+}
+
 #define ENTRYPOINT(rettype,fn,params,args) \
     rettype AL_APIENTRY fn params { rettype retval; grab_api_lock(); retval = _##fn args ; ungrab_api_lock(); return retval; }
 
@@ -2113,6 +2123,8 @@ ALCboolean alcCloseDevice(ALCdevice *device)
     free_simd_aligned(device->mix_buffer);
     SDL_free(device->name);
     SDL_free(device);
+    // Turso3D modification: destroy mutex on exit
+    uninit_api_lock();
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 
     return ALC_TRUE;
