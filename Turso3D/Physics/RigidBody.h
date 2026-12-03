@@ -18,6 +18,17 @@ namespace JPH
     
 }
 
+// Rigid body's allowed motion axes (degrees of freedom)
+static const uint8_t AXIS_TRANSLATION_X = 0x1;
+static const uint8_t AXIS_TRANSLATION_Y = 0x2;
+static const uint8_t AXIS_TRANSLATION_Z = 0x4;
+static const uint8_t AXIS_TRANSLATION_ALL = 0x7;
+static const uint8_t AXIS_ROTATION_X = 0x8;
+static const uint8_t AXIS_ROTATION_Y = 0x10;
+static const uint8_t AXIS_ROTATION_Z = 0x20;
+static const uint8_t AXIS_ROTATION_ALL = 0x38;
+static const uint8_t AXIS_ALL = 0x3f;
+
 static const uint32_t DEFAULT_COLLISION_LAYER = 1;
 static const uint32_t DEFAULT_COLLISION_MASK = M_MAX_UINT;
 
@@ -105,8 +116,8 @@ public:
     void SetRestitution(float restitution);
     /// Set kinematic mode, where the body follows the scene node's transform and pushes dynamic bodies.
     void SetKinematic(bool enable);
-    /// Set whether rotation is locked, so that the body does not rotate from collisions. Useful for characters.
-    void SetRotationLocked(bool enable);
+    /// Set bitmask of enabled translation and rotation axes. Default is all enabled. Useful for characters with game-controlled rotation or locking the physics to a 2D plane.
+    void SetAxisMask(uint8_t mask);
     // Primitive shapes can be offset from the scene node with a position and rotation, which are in the node's local space. Identity offset is fastest.
     // Shape sizes are scaled by the node's world scale.
     /// Set a box shape. Size is the full extents.
@@ -168,7 +179,7 @@ public:
     float Friction() const { return friction; }
     float Restitution() const { return restitution; }
     bool IsKinematic() const { return kinematic; }
-    bool IsRotationLocked() const { return rotationLocked; }
+    uint8_t AxisMask() const { return axisMask; }
     bool IsStatic() const { return !kinematic && mass <= 0.0f; }
     /// Return whether the body is awake in the simulation.
     bool IsActive() const;
@@ -237,5 +248,5 @@ private:
     bool kinematic;
     bool kinematicMoveQueued;
     bool interpolated;
-    bool rotationLocked;
+    uint8_t axisMask;
 };

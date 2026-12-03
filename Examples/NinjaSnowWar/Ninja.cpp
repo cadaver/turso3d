@@ -85,7 +85,7 @@ void Ninja::Init()
     rigidBody->SetMass(80.0f);
     rigidBody->SetFriction(0.5f);
     rigidBody->SetRestitution(0.0f);
-    rigidBody->SetRotationLocked(true);
+    rigidBody->SetAxisMask(AXIS_TRANSLATION_ALL);
     rigidBody->SetCapsuleShape(Vector3(0.7f, 1.8f, 0.7f));
 
     characterNode = node->FindOrCreateChild("Character");

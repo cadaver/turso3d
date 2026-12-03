@@ -77,7 +77,7 @@ RigidBody::RigidBody() :
     kinematic(false),
     kinematicMoveQueued(false),
     interpolated(false),
-    rotationLocked(false)
+    axisMask(AXIS_ALL)
 {
 }
 
@@ -96,7 +96,7 @@ void RigidBody::Register()
 {
     RegisterType<RigidBody>();
     RegisterAttribute("kinematic", &RigidBody::IsKinematic, &RigidBody::SetKinematic, false);
-    RegisterAttribute("rotationLocked", &RigidBody::IsRotationLocked, &RigidBody::SetRotationLocked, false);
+    RegisterAttribute("axisMask", &RigidBody::AxisMask, &RigidBody::SetAxisMask, AXIS_ALL);
     RegisterAttribute("mass", &RigidBody::Mass, &RigidBody::SetMass, 0.0f);
     RegisterAttribute("friction", &RigidBody::Friction, &RigidBody::SetFriction, DEFAULT_FRICTION);
     RegisterAttribute("restitution", &RigidBody::Restitution, &RigidBody::SetRestitution, DEFAULT_RESTITUTION);
@@ -145,11 +145,11 @@ void RigidBody::SetKinematic(bool enable)
     }
 }
 
-void RigidBody::SetRotationLocked(bool enable)
+void RigidBody::SetAxisMask(uint8_t mask)
 {
-    if (enable != rotationLocked)
+    if (mask != axisMask)
     {
-        rotationLocked = enable;
+        axisMask = mask;
         RecreateBody();
     }
 }
@@ -514,7 +514,7 @@ void RigidBody::CreateBody(const Vector3& linearVelocity, const Vector3& angular
     settings.mCollisionGroup = JPH::CollisionGroup(PhysicsWorld::CollisionFilter(), collisionLayer, collisionMask);
     settings.mFriction = friction;
     settings.mRestitution = restitution;
-    settings.mAllowedDOFs = rotationLocked ? JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ : JPH::EAllowedDOFs::All;
+    settings.mAllowedDOFs = (JPH::EAllowedDOFs)axisMask;
     if (motionType == JPH::EMotionType::Dynamic)
     {
         settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
