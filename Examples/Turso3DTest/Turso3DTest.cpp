@@ -198,7 +198,7 @@ public:
         customMat->SetName("LightBrown");
         Cache::Store(customMat);
 
-        CreateScenePreset(&cam, 0);
+        CreateScenePreset(0);
 
         Input::SetMouseRelative(true);
 
@@ -228,16 +228,16 @@ public:
                 ImGui::Text("%.1f FPS (%.2f ms)", ImGui::GetIO().Framerate, 1000.0f / ImGui::GetIO().Framerate);
                 ImGui::Separator();
                 if (ImGui::Button("Preset 1"))
-                    CreateScenePreset(&cam, 0);
+                    CreateScenePreset(0);
                 ImGui::SameLine();
                 if (ImGui::Button("Preset 2"))
-                    CreateScenePreset(&cam, 1);
+                    CreateScenePreset(1);
                 ImGui::SameLine();
                 if (ImGui::Button("Preset 3"))
-                    CreateScenePreset(&cam, 2);
+                    CreateScenePreset(2);
                 ImGui::SameLine();
                 if (ImGui::Button("Preset 4"))
-                    CreateScenePreset(&cam, 3);
+                    CreateScenePreset(3);
                 ImGui::Combo("Shadows", &shadowMode, "None\0Low\0High\0");
                 ImGui::Checkbox("SSAO", &ssao);
                 ImGui::Checkbox("Multisample", &multisample);
@@ -272,13 +272,13 @@ public:
         }
 
         if (Input::KeyPressed(SDLK_F1))
-            CreateScenePreset(&cam, 0);
+            CreateScenePreset(0);
         if (Input::KeyPressed(SDLK_F2))
-            CreateScenePreset(&cam, 1);
+            CreateScenePreset(1);
         if (Input::KeyPressed(SDLK_F3))
-            CreateScenePreset(&cam, 2);
+            CreateScenePreset(2);
         if (Input::KeyPressed(SDLK_F4))
-            CreateScenePreset(&cam, 3);
+            CreateScenePreset(3);
 
         if (Input::KeyPressed(SDLK_F))
             Gfx::SetFullScreen(Gfx::FullScreen() == WINDOWED ? BORDERLESS_FULLSCREEN : WINDOWED);
@@ -352,12 +352,12 @@ public:
             if (scene->GetPhysicsWorld()->NumRigidBodies())
             {
                 Node* node = scene->CreateNode();
-                node->SetTransform(cam.WorldPosition(), cam.WorldRotation(), 0.5f);
+                node->SetTransform(camera.WorldPosition(), camera.WorldRotation(), 0.5f);
                 
                 RigidBody* body = node->CreateComponent<RigidBody>();
                 body->SetMass(2.0f);
                 body->SetBoxShape(Vector3::ONE);
-                body->SetLinearVelocity(cam.WorldRotation() * Vector3(0.0f, 0.1f, 1.0f) * 15.0f);
+                body->SetLinearVelocity(camera.WorldRotation() * Vector3(0.0f, 0.1f, 1.0f) * 15.0f);
                 
                 StaticModel* model = node->CreateComponent<StaticModel>();
                 model->SetModel(Cache::Load<Model>("Box.mdl"));
@@ -369,9 +369,9 @@ public:
         // Update transforms and make sure the octree is current
         scene->Update(dt);
 
-        cam.SetWorldTransform(cameraPos, cameraRot);
-        Audio::SetListenerTransform(cam.WorldPosition(), cam.WorldRotation());
-        cam.SetAspectRatio((float)Gfx::Width() / (float)Gfx::Height());
+        camera.SetWorldTransform(cameraPos, cameraRot);
+        Audio::SetListenerTransform(camera.WorldPosition(), camera.WorldRotation());
+        camera.SetAspectRatio((float)Gfx::Width() / (float)Gfx::Height());
 
         // Update shadow mode related shader defines into all materials
         if (shadowMode != lastShadowMode)
@@ -381,18 +381,18 @@ public:
         }
 
         // Cull & collect drawcalls
-        view.Update(scene, &cam, shadowMode > 0 ? &shadowMap : nullptr, useOcclusion ? &occlusion : nullptr);
+        view.Update(scene, &camera, shadowMode > 0 ? &shadowMap : nullptr, useOcclusion ? &occlusion : nullptr);
 
         // Raycast into the scene using the camera forward vector. If has a hit, draw a small debug sphere at the hit location
         {
-            Ray cameraRay(cam.WorldPosition(), cam.WorldDirection());
+            Ray cameraRay(camera.WorldPosition(), camera.WorldDirection());
             RaycastResult res = scene->GetOctree()->RaycastSingle(cameraRay, M_MAX_FLOAT, true);
             if (res.drawable)
                 debug.AddSphere(Sphere(res.position, 0.05f), Color::WHITE, true);
         }
 
         // Collect debug geometry before animating next frame and rendering current, after camera position is current
-        debug.SetView(&cam);
+        debug.SetView(&camera);
         if (octreeDebug)
             scene->GetOctree()->RenderDebug(&debug);
         if (physicsDebug)
@@ -431,7 +431,7 @@ public:
 
         // Note: the debug renders leave the debug viewports active, but UI render will reset it to full
         if (useOcclusion && occlusionDebug)
-            occlusion.RenderDebug(IntRect(0, 0, occlusion.Width() * 2, occlusion.Height() * 2), cam.NearClip(), cam.FarClip(), cam.IsOrthographic());
+            occlusion.RenderDebug(IntRect(0, 0, occlusion.Width() * 2, occlusion.Height() * 2), camera.NearClip(), camera.FarClip(), camera.IsOrthographic());
 
         if (shadowMode && shadowDebug)
             shadowMap.RenderDebug(IntRect(0, Gfx::RenderHeight() - 288, 3 * 288, Gfx::RenderHeight()));
@@ -516,7 +516,7 @@ private:
             body->CreateHingeConstraint(parentBody, Vector3::ZERO, axis, parentAxis, Min(lowLimit.x, lowLimit.y), Max(highLimit.x, highLimit.y), !disableCollision);
     }
 
-    void CreateScenePreset(Camera* camera, int preset)
+    void CreateScenePreset(int preset)
     {
         scene->Clear();
 
@@ -532,7 +532,7 @@ private:
         if (preset == 0)
         {
             lightEnvironment->SetAmbientColor(Color(0.3f, 0.3f, 0.3f));
-            camera->SetFarClip(1000.0f);
+            camera.SetFarClip(1000.0f);
 
             for (int y = -48; y <= 48; ++y)
             {
@@ -639,7 +639,7 @@ private:
             lightEnvironment->SetFogColor(Color(0.3f, 0.3f, 0.3f));
             lightEnvironment->SetFogStart(300.0f);
             lightEnvironment->SetFogEnd(500.0f);
-            camera->SetFarClip(500.0f);
+            camera.SetFarClip(500.0f);
 
             for (int y = -125; y <= 125; ++y)
             {
@@ -672,7 +672,7 @@ private:
             lightEnvironment->SetFogColor(Color(0.5f, 0.5f, 0.75f));
             lightEnvironment->SetFogStart(300.0f);
             lightEnvironment->SetFogEnd(500.0f);
-            camera->SetFarClip(500.0f);
+            camera.SetFarClip(500.0f);
 
             {
                 Node* node = scene->CreateNode();
@@ -716,7 +716,7 @@ private:
             lightEnvironment->SetFogColor(Color(0.5f, 0.5f, 0.7f));
             lightEnvironment->SetFogStart(100.0f);
             lightEnvironment->SetFogEnd(300.0f);
-            camera->SetFarClip(300.0f);
+            camera.SetFarClip(300.0f);
 
             {
                 Node* node = scene->CreateNode();
@@ -836,7 +836,7 @@ private:
     RefPtr<AudioFile> beep;
     RefPtr<Material> customMat;
     ShadowMap shadowMap;
-    Camera cam;
+    Camera camera;
     View view;
     OcclusionBuffer occlusion;
     DebugRenderer debug;

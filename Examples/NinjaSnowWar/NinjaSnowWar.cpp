@@ -141,14 +141,14 @@ public:
         UpdateCamera();
         UpdateHUD();
 
-        cam.SetAspectRatio((float)Gfx::RenderWidth() / (float)Gfx::RenderHeight());
-        Audio::SetListenerTransform(cam.WorldPosition(), cam.WorldRotation());
-        debug.SetView(&cam);
+        camera.SetAspectRatio((float)Gfx::RenderWidth() / (float)Gfx::RenderHeight());
+        Audio::SetListenerTransform(camera.WorldPosition(), camera.WorldRotation());
+        debug.SetView(&camera);
 
         if (!paused)
             scene->Update(dt);
 
-        view.Update(scene, &cam, &shadowMap, &occlusion);
+        view.Update(scene, &camera, &shadowMap, &occlusion);
         //scene->GetPhysicsWorld()->RenderDebug(&debug);
 
         if (!paused)
@@ -198,9 +198,7 @@ private:
         env->SetFogEnd(150.0f);
         env->SetFogColor(Color(0.2f, 0.2f, 0.7f));
         env->SetAmbientColor(Color(0.2f, 0.2f, 0.7f));
-        cam.SetFarClip(250.0f);
-
-        cameraPos = Vector3(0.0f, 3.0f, -5.0f);
+        camera.SetFarClip(250.0f);
 
         {
             Node* levelNode = scene->CreateNode();
@@ -392,7 +390,7 @@ private:
         if (result.rigidBody)
             rayDistance = Min(rayDistance, result.distance - CAMERA_SAFETY_DIST);
 
-        cam.SetWorldTransform(minDist + rayDir * rayDistance, dir);
+        camera.SetWorldTransform(minDist + rayDir * rayDistance, dir);
     }
 
     void UpdateHUD()
@@ -465,12 +463,10 @@ private:
     AutoPtr<Scene> scene;
     ShadowMap shadowMap;
     AudioSource music;
-    Camera cam;
+    Camera camera;
     View view;
     OcclusionBuffer occlusion;
     DebugRenderer debug;
-    Vector3 cameraPos = Vector3::ZERO;
-    Quaternion cameraRot = Quaternion::IDENTITY;
     WeakPtr<Ninja> player;
     RefPtr<Texture> sightTexture;
     RefPtr<Texture> healthBarBorderTexture;
