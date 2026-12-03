@@ -461,6 +461,8 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
     else if (lightType == LIGHT_POINT)
         numViews = MAX_CUBE_FACES;
 
+    Frustum mainCameraFrustum = mainCamera->WorldFrustum();
+
     shadowViews.resize(numViews);
 
     for (size_t i = 0; i < numViews; ++i)
@@ -472,7 +474,6 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
         view.mainCamera = mainCamera;
         view.drawables.clear();
         view.batchResult.Clear();
-        view.render = true;
 
         switch (lightType)
         {
@@ -562,12 +563,19 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
             break;
         }
 
-        // Shadowcasters are sorted coarsely front-to-back from the light: along the light direction for directional light, otherwise by distance from the light.
-        // For directional light, later translation of the shadow camera does not matter, as it's perpendicular to the direction or a constant offset
-        if (lightType == LIGHT_DIRECTIONAL)
-            view.batchResult.SetSortReference(view.shadowCamera.WorldPosition(), view.shadowCamera.WorldDirection(), true);
+        // Early check to make sure the shadow camera is within main frustum; otherwise can skip render
+        if (mainCameraFrustum.IsInsideFast(view.shadowCamera.WorldFrustum()))
+        {
+            view.render = true;
+            // Shadowcasters are sorted coarsely front-to-back from the light: along the light direction for directional light, otherwise by distance from the light.
+            // For directional light, later translation of the shadow camera does not matter, as it's perpendicular to the direction or a constant offset
+            if (lightType == LIGHT_DIRECTIONAL)
+                view.batchResult.SetSortReference(view.shadowCamera.WorldPosition(), view.shadowCamera.WorldDirection(), true);
+            else
+                view.batchResult.SetSortReference(node->WorldPosition(), Vector3::FORWARD, false);
+        }
         else
-            view.batchResult.SetSortReference(node->WorldPosition(), Vector3::FORWARD, false);
+            view.render = false;
     }
 
     // Queue shadow batch collection tasks last, when all views have been prepared first
@@ -772,7 +780,7 @@ void Light::AllocateShadowRect()
     shadowTexture = nullptr;
     shadowRect = IntRect::ZERO;
     for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
-        it->lastRenderFrame = 0;
+         it->lastRenderFrame = 0;
 }
 
 void Light::SetLightTypeAttr(int type)
@@ -1014,7 +1022,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
                     faceMask = PointLightCullSmallFaces(faceMask, p, halfExt, sizeTest.minSize, sizeTest.nearClip);
 
                 // Positive X
-                if (faceMask & 1)
+                if ((faceMask & 1) && views[0].render)
                     drawable->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera);
                 else
                     drawables.erase(drawables.begin() + i);
@@ -1022,7 +1030,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
                 // Other faces
                 for (uint32_t j = 1; j < MAX_CUBE_FACES; ++j)
                 {
-                    if (faceMask & (1 << j))
+                    if (faceMask & (1 << j) && views[j].render)
                     {
                         views[j].drawables.push_back(drawable);
                         drawable->PrepareShadowRender(threadIndex, views[j].batchResult, view->mainCamera);

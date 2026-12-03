@@ -53,11 +53,10 @@ struct DrawableBatch
     uint32_t numDrawables;
 };
 
-/// Forward+ light 3D grid element with bounds and number of lights / light distances collected so far.
+/// Forward+ light 3D grid element with frustum and number of lights / light distances collected so far.
 struct ClusterCullData
 {
     Frustum frustum;
-    BoundingBox bounds;
     uint32_t numLights;
     float distances[16];
 };

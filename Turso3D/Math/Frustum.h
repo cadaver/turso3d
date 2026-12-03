@@ -77,6 +77,47 @@ struct Frustum
         return INSIDE;
     }
     
+    Intersection IsInsideFast(const Frustum& frustum) const
+    {
+        // Test the other frustum's corners against own planes first
+        for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
+        {
+            bool allOutside = true;
+
+            for (size_t j = 0; j < NUM_FRUSTUM_VERTICES; ++j)
+            {
+                if (planes[i].Distance(frustum.vertices[j]) >= 0.0f)
+                {
+                    allOutside = false;
+                    break;
+                }
+            }
+            
+            if (allOutside)
+                return OUTSIDE;
+        }
+
+        // Then own vertices against the other frustum
+        for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
+        {
+            bool allOutside = true;
+
+            for (size_t j = 0; j < NUM_FRUSTUM_VERTICES; ++j)
+            {
+                if (frustum.planes[i].Distance(vertices[j]) >= 0.0f)
+                {
+                    allOutside = false;
+                    break;
+                }
+            }
+            
+            if (allOutside)
+                return OUTSIDE;
+        }
+
+        return INSIDE;
+    }
+
     Intersection IsInside(const BoundingBox& box) const
     {
         Vector3 center = box.Center();

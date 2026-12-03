@@ -992,7 +992,6 @@ void View::DefineClusterFrustums()
             for (uint32_t x = 0; x < NUM_CLUSTER_X; ++x)
             {
                 Frustum& clusterFrustum = clusterCullData[idx].frustum;
-                BoundingBox& clusterBounds = clusterCullData[idx].bounds;
                 clusterFrustum.vertices[0] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * y, near);
                 clusterFrustum.vertices[1] = cameraProjInverse * Vector3(-1.0f + xStep * (x + 1), 1.0f - yStep * (y + 1), near);
                 clusterFrustum.vertices[2] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * (y + 1), near);
@@ -1002,7 +1001,6 @@ void View::DefineClusterFrustums()
                 clusterFrustum.vertices[6] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * (y + 1), far);
                 clusterFrustum.vertices[7] = cameraProjInverse * Vector3(-1.0f + xStep * x, 1.0f - yStep * y, far);
                 clusterFrustum.UpdatePlanes();
-                clusterBounds.Define(clusterFrustum);
                 ++idx;
             }
         }
@@ -1065,7 +1063,7 @@ template <class T> void CullLightToGrid(uint32_t x, uint32_t y, uint32_t z, Clus
             uint32_t idx = xc + yc * NUM_CLUSTER_X + z * NUM_CLUSTER_X * NUM_CLUSTER_Y;
             uint32_t clusterIdx = idx * MAX_LIGHTS_CLUSTER;
 
-            if (lightBounds.IsInsideFast(cullData[idx].bounds) && cullData[idx].frustum.IsInsideFast(lightBounds))
+            if (cullData[idx].frustum.IsInsideFast(lightVolume))
             {
                 Vector3 cameraViewPos = cameraView * light->WorldPosition();
                 float distance = cullData[idx].frustum.Distance(cameraViewPos);
