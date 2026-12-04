@@ -484,6 +484,7 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
         view.mainCamera = mainCamera;
         view.drawables.clear();
         view.batchResult.Clear();
+        view.render = true;
 
         switch (lightType)
         {
@@ -512,7 +513,10 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
 
                 // If volume became empty, skip rendering the view
                 if (frustumVolume.IsEmpty())
+                {
                     view.render = false;
+                    continue;
+                }
                 else
                 {
                     // Fit the clipped volume inside a bounding box
@@ -580,7 +584,6 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
         // On the frame a light comes back into the view, all views must be rendered due to possible stale content
         if (shadowRect == IntRect::ZERO || mainCameraFrustum.IsInsideFast(view.shadowCamera.WorldFrustum()))
         {
-            view.render = true;
             // Shadowcasters are sorted coarsely front-to-back from the light: along the light direction for directional light, otherwise by distance from the light.
             // For directional light, later translation of the shadow camera does not matter, as it's perpendicular to the direction or a constant offset
             if (lightType == LIGHT_DIRECTIONAL)
