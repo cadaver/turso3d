@@ -34,7 +34,7 @@ struct UpdateDrawablesTask : public Task
 };
 
 /// %Task for post-updating logic components.
-struct PostUpdateLogicsTask : public Task
+struct PostUpdateLogicTask : public Task
 {
     void Run(uint32_t threadIndex) override;
 
@@ -77,7 +77,7 @@ void Scene::Register()
     RegisterType<Scene, 1>();
 }
 
-bool Scene::Load(Stream& source)
+bool Scene::Load(Stream& src)
 {
     ZoneScoped;
 
@@ -87,9 +87,9 @@ bool Scene::Load(Stream& source)
         return false;
     }
 
-    LOGINFO("Loading scene from " + source.Name());
+    LOGINFO("Loading scene from " + src.Name());
 
-    std::string fileId = source.ReadFileID();
+    std::string fileId = src.ReadFileID();
     if (fileId != "SCNE")
     {
         LOGERROR("File is not a binary scene file");
@@ -100,15 +100,16 @@ bool Scene::Load(Stream& source)
 
     Clear();
 
-    octree->Load(source, resolver);
-    physicsWorld->Load(source, resolver);
-    lightEnvironment->Load(source, resolver);
+    data.FromBinary(src);
+    octree->Load(src, resolver);
+    physicsWorld->Load(src, resolver);
+    lightEnvironment->Load(src, resolver);
 
-    size_t numNodes = source.ReadVLE();
+    size_t numNodes = src.ReadVLE();
     for (size_t i = 0; i < numNodes; ++i)
     {
         Node* node = CreateNode();
-        node->Load(source, resolver);
+        node->Load(src, resolver);
     }
 
     PostLoad(resolver);
@@ -123,6 +124,7 @@ bool Scene::Save(Stream& dest)
 
     dest.WriteFileID("SCNE");
 
+    data.ToBinary(dest);
     octree->Save(dest);
     physicsWorld->Save(dest);
     lightEnvironment->Save(dest);
@@ -142,7 +144,7 @@ bool Scene::Save(Stream& dest)
     return true;
 }
 
-bool Scene::LoadJSON(Stream& source)
+bool Scene::LoadJSON(Stream& src)
 {
     ZoneScoped;
 
@@ -152,16 +154,17 @@ bool Scene::LoadJSON(Stream& source)
         return false;
     }
 
-    LOGINFO("Loading scene from " + source.Name());
+    LOGINFO("Loading scene from " + src.Name());
 
     JSONFile json;
-    if (!json.Load(source))
+    if (!json.Load(src))
         return false;
 
     ObjectResolver resolver;
 
     Clear();
 
+    data = json.Root()["data"];
     octree->LoadJSON(json.Root()["octree"], resolver);
     physicsWorld->LoadJSON(json.Root()["physicsWorld"], resolver);
     lightEnvironment->LoadJSON(json.Root()["lightEnvironment"], resolver);
@@ -185,6 +188,7 @@ bool Scene::SaveJSON(Stream& dest)
 
     JSONFile json;
 
+    json.Root()["data"] = data;
     octree->SaveJSON(json.Root()["octree"]);
     physicsWorld->SaveJSON(json.Root()["physicsWorld"]);
     lightEnvironment->SaveJSON(json.Root()["lightEnvironment"]);
@@ -204,7 +208,7 @@ bool Scene::SaveJSON(Stream& dest)
     return json.Save(dest);
 }
 
-Node* Scene::Instantiate(Stream& source)
+Node* Scene::Instantiate(Stream& src)
 {
     ZoneScoped;
 
@@ -213,14 +217,14 @@ Node* Scene::Instantiate(Stream& source)
     Node* node = CreateNode();
     if (node)
     {
-        node->Load(source, resolver);
+        node->Load(src, resolver);
         PostLoad(resolver);
     }
 
     return node;
 }
 
-Node* Scene::InstantiateJSON(const JSONValue& source)
+Node* Scene::InstantiateJSON(const JSONValue& src)
 {
     ZoneScoped;
 
@@ -229,19 +233,19 @@ Node* Scene::InstantiateJSON(const JSONValue& source)
     Node* node = CreateNode();
     if (node)
     {
-        node->LoadJSON(source, resolver);
+        node->LoadJSON(src, resolver);
         PostLoad(resolver);
     }
 
     return node;
 }
 
-Node* Scene::InstantiateJSON(Stream& source)
+Node* Scene::InstantiateJSON(Stream& src)
 {
     ZoneScoped;
 
     JSONFile json;
-    json.Load(source);
+    json.Load(src);
     return InstantiateJSON(json.Root());
 }
 
@@ -283,7 +287,7 @@ void Scene::PostUpdate(float deltaTime)
     {
         size_t end = Min(start + componentsPerTask, logicPostUpdates.size());
 
-        PostUpdateLogicsTask* task = GetFreeTask(updateLogicsTasks, taskIdx++);
+        PostUpdateLogicTask* task = GetFreeTask(postUpdateLogicTasks, taskIdx++);
         task->scene = this;
         task->start = logicPostUpdates.data()  + start;
         task->end = logicPostUpdates.data() + end;
@@ -293,7 +297,7 @@ void Scene::PostUpdate(float deltaTime)
     pendingPostUpdateTasks.store(taskIdx + 1); // Account also for the physics update task
 
     if (taskIdx)
-        Tasks::Queue(taskIdx, reinterpret_cast<Task**>(&updateLogicsTasks[0]));
+        Tasks::Queue(taskIdx, reinterpret_cast<Task**>(&postUpdateLogicTasks[0]));
 
     updatePhysicsTask->scene = this;
     updatePhysicsTask->deltaTime = deltaTime;
@@ -388,6 +392,22 @@ uint32_t Scene::GetFreeNodeId(uint32_t parentId)
     }
 
     return (uint32_t)nodes.size();
+}
+
+Node* Scene::FindNode(const std::string& name) const
+{
+    for (size_t i = 1; i < nodes.size(); ++i)
+    {
+        if (nodes[i] && names[i] == name)
+            return nodes[i];
+    }
+
+    return nullptr;
+}
+
+Node* Scene::FindNode(const char* name) const
+{
+    return FindNode(std::string(name));
 }
 
 void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
@@ -657,9 +677,9 @@ void UpdateDrawablesTask::Run(uint32_t threadIndex)
     }
 }
 
-void PostUpdateLogicsTask::Run(uint32_t threadIndex)
+void PostUpdateLogicTask::Run(uint32_t threadIndex)
 {
-    ZoneScopedN("PostUpdateLogicsTask");
+    ZoneScopedN("PostUpdateLogicTask");
 
     Logic** ptr = start;
 

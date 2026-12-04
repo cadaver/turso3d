@@ -50,7 +50,8 @@ Ninja::Ninja() :
     throwTimer(0.1f),
     smokeAdded(false),
     newTargetTimer(0.0f),
-    dirChangeTimer(0.0f)
+    dirChangeTimer(0.0f),
+    pendingTargetId(0)
 {
     // Set previous controls to prevent immediate jump/attack on spawn
     controls.prevCtrl = CTRL_FIRE | CTRL_JUMP;
@@ -59,7 +60,11 @@ Ninja::Ninja() :
 void Ninja::Register()
 {
     RegisterType<Ninja>();
-    CopyBaseAttributes<Ninja, Logic>();
+    CopyBaseAttributes<Ninja, Actor>();
+    RegisterAttribute("aimX", &Ninja::AimX, &Ninja::SetAimX);
+    RegisterAttribute("aimY", &Ninja::AimY, &Ninja::SetAimY);
+    RegisterAttribute("target", &Ninja::TargetAttr, &Ninja::SetTargetAttr);
+    RegisterAttribute("deathTimer", &Ninja::DeathTimerAttr, &Ninja::SetDeathTimerAttr);
 }
 
 void Ninja::ResetAI()
@@ -76,20 +81,50 @@ void Ninja::MakeAIHarder()
     aiAimSpeed = Min(aiAimSpeed + AI_DELTA_AIM_SPEED, AI_MAX_AIM_SPEED);
 }
 
+void Ninja::SaveAIData(JSONValue& dest)
+{
+    dest["aiAggression"] = aiAggression;
+    dest["aiPrediction"] = aiPrediction;
+    dest["aiAimSpeed"] = aiAimSpeed;
+}
+
+void Ninja::LoadAIData(const JSONValue& src)
+{
+    aiAggression = (float)src["aiAggression"].GetNumber();
+    aiPrediction = (float)src["aiPrediction"].GetNumber();
+    aiAimSpeed = (float)src["aiAimSpeed"].GetNumber();
+}
+
 void Ninja::Init()
 {
     Actor::Init();
 
-    // Note: if scene was loaded, the components already exist and won't be overwritten
-    rigidBody = node->CreateComponent<RigidBody>();
-    rigidBody->SetMass(80.0f);
-    rigidBody->SetFriction(0.5f);
-    rigidBody->SetRestitution(0.0f);
-    rigidBody->SetAxisMask(AXIS_TRANSLATION_ALL);
-    rigidBody->SetCapsuleShape(Vector3(0.7f, 1.8f, 0.7f));
+    // If scene is being loaded, the components already exist
+    rigidBody = node->GetComponent<RigidBody>();
+    bool isLoading = rigidBody != nullptr;
+
+    if (!isLoading)
+    {
+        rigidBody = node->CreateComponent<RigidBody>();
+        rigidBody->SetMass(80.0f);
+        rigidBody->SetFriction(0.5f);
+        rigidBody->SetRestitution(0.0f);
+        rigidBody->SetAxisMask(AXIS_TRANSLATION_ALL);
+        rigidBody->SetCapsuleShape(Vector3(0.7f, 1.8f, 0.7f));
+    }
 
     characterNode = node->FindOrCreateChild("Character");
-    characterNode->SetPosition(Vector3(0.0f, -0.9f, 0.0f));
+    if (!isLoading)
+    {
+        characterNode->SetPosition(Vector3(0.0f, -0.9f, 0.0f));
+        deathDir = Random() >= 0.5f ? 1.0f : -1.0f;
+    }
+    else
+    {
+        // If already dying, reacquire correct deathDir from the position shift already performed on the characterNode
+        deathDir = characterNode->Position().z < 0.0f ? 1.0f : -1.0f;
+    }
+
     characterModel = characterNode->CreateComponent<AnimatedModel>();
     characterModel->SetModel(Cache::Load<Model>("Ninja.mdl"));
     characterModel->SetMaterial(Cache::Load<Material>("Ninja.json"));
@@ -104,7 +139,6 @@ void Ninja::Init()
     sideWalkState->SetLooped(true);
     sideWalkState->SetSpeed(2.2f);
     jumpState = characterModel->AddAnimationState(Cache::Load<Animation>("Ninja_JumpNoHeight.ani"));
-    deathDir = Random() >= 0.5f ? 1.0f : -1.0f;
     dieState = characterModel->AddAnimationState(Cache::Load<Animation>(deathDir < 0.0f ? "Ninja_Death1.ani" : "Ninja_Death2.ani"));
     dieState->SetSpeed(0.5f);
     attackState = characterModel->AddAnimationState(Cache::Load<Animation>("Ninja_Attack1.ani"));
@@ -114,11 +148,13 @@ void Ninja::Init()
     idleState->SetWeight(1.0f);
     characterModel->Update(0.0f);
 
-    SetUpdateMode(UPDATE_MAIN_AND_WORKER_POST);
-
     // Set initial aim
     aimX = node->Rotation().YawAngle();
     aimY = 0.0f;
+
+    // If we're loading, determine
+
+    SetUpdateMode(UPDATE_MAIN_AND_WORKER_POST);
 }
 
 void Ninja::Update(float deltaTime)
@@ -374,6 +410,14 @@ void Ninja::PostUpdate(uint32_t /*threadIndex*/, float deltaTime)
     characterModel->Update(deltaTime); // Run animations
 }
 
+void Ninja::PostLoad(const ObjectResolver& resolver)
+{
+    auto it = resolver.find(pendingTargetId);
+    if (it != resolver.end())
+        target = static_cast<Node*>(it->second)->GetComponent<Ninja>();
+    pendingTargetId = 0;
+}
+
 void Ninja::SetControls(const Controls& newControls)
 {
     controls.ctrl = newControls.ctrl;
@@ -384,7 +428,7 @@ void Ninja::SetControls(const Controls& newControls)
 void Ninja::EnemyAIControl(float deltaTime)
 {
     // Get new target if none. Do not constantly scan for new targets to conserve CPU time
-    if (!currentTarget)
+    if (!target)
     {
         newTargetTimer += deltaTime;
         if (newTargetTimer > AI_NEW_TARGET_INTERVAL)
@@ -395,13 +439,12 @@ void Ninja::EnemyAIControl(float deltaTime)
     controls.moveX = 0.0f;
     controls.moveY = 0.0f;
 
-    Ninja* target = currentTarget;
     if (target)
     {
         // Check that current target is still alive. Otherwise choose new
         if (target->Health() <= 0)
         {
-            currentTarget.Reset();
+            target.Reset();
             controls.ctrl = 0;
             return;
         }
@@ -509,14 +552,25 @@ void Ninja::FindNewTarget()
     float closestDistance = M_MAX_FLOAT;
     for (Actor* actor : ninjas)
     {
-        if (actor->Side() == SIDE_PLAYER && actor->Health() > 0)
+        if (actor->Side() != side && actor->Health() > 0)
         {
             float distance = (node->WorldPosition() - actor->GetNode()->WorldPosition()).LengthSquared();
             if (distance < closestDistance)
             {
-                currentTarget = static_cast<Ninja*>(actor);
+                target = static_cast<Ninja*>(actor);
                 closestDistance = distance;
             }
         }
     }
+}
+
+uint32_t Ninja::TargetAttr() const
+{
+    return target ? target->GetNode()->Id() : 0;
+}
+
+void Ninja::SetDeathTimerAttr(float newDeathTimer)
+{ 
+    deathTimer = newDeathTimer;
+    smokeAdded = deathTimer >= NINJA_DEATH_DISAPPEAR_TIME - 1.0f;
 }

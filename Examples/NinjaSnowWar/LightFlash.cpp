@@ -12,6 +12,7 @@ LightFlash::LightFlash() :
 void LightFlash::Register()
 {
     RegisterType<LightFlash>();
+    CopyBaseAttributes<LightFlash, Actor>();
 }
 
 void LightFlash::Init()

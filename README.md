@@ -46,6 +46,8 @@ For a web build, have the Emscripten SDK environment prepared before invoking CM
 - WSAD + mouse to move & look
 - Left mouse to attack
 - SPACE jump
+- F5 save game
+- F9 load game
 - P pause game
 - K end game
 - V toggle sync

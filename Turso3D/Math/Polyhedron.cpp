@@ -213,7 +213,7 @@ void Polyhedron::Clip(const Frustum& frustum)
     for (size_t i = 0; i < NUM_FRUSTUM_PLANES; ++i)
     {
         Clip(frustum.planes[i], clippedVertices, outFace);
-        if (IsEmpty())
+        if (Empty())
             break;
     }
 }
@@ -236,19 +236,19 @@ void Polyhedron::Clip(const BoundingBox& box)
     vertices[7] = box.max;
     
     Clip(Plane(vertices[5], vertices[7], vertices[3]), clippedVertices, outFace);
-    if (IsEmpty())
+    if (Empty())
         return;
     Clip(Plane(vertices[0], vertices[2], vertices[6]), clippedVertices, outFace);
-    if (IsEmpty())
+    if (Empty())
         return;
     Clip(Plane(vertices[3], vertices[7], vertices[6]), clippedVertices, outFace);
-    if (IsEmpty())
+    if (Empty())
         return;
     Clip(Plane(vertices[4], vertices[5], vertices[1]), clippedVertices, outFace);
-    if (IsEmpty())
+    if (Empty())
         return;
     Clip(Plane(vertices[4], vertices[6], vertices[7]), clippedVertices, outFace);
-    if (IsEmpty())
+    if (Empty())
         return;
     Clip(Plane(vertices[1], vertices[3], vertices[2]), clippedVertices, outFace);
 }

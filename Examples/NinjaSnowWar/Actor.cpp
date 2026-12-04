@@ -37,6 +37,15 @@ Actor::~Actor()
     }
 }
 
+void Actor::Register()
+{
+    RegisterType(Actor::TypeIdStatic(), Actor::TypeNameStatic(), nullptr);
+    RegisterAttribute("side", &Actor::Side, &Actor::SetSide);
+    RegisterAttribute("health", &Actor::Health, &Actor::SetHealth, -1);
+    // In gameplay SetMaxHealth() sets also the current health. Use separate function for serialization
+    RegisterAttribute("maxHealth", &Actor::MaxHealth, &Actor::SetMaxHealthAttr, -1);
+}
+
 void Actor::Init()
 {
     node = GetNode();
@@ -90,7 +99,7 @@ void Actor::DetectGround(float deltaTime)
     {
         onGroundTime += deltaTime;
         // Reset inair timer only after prolonged ground contact, or if we were falling for long
-        // (prevent spurious ground contact after jump resetting the jump)
+        // (prevent spurious ground contact after jump resetting the timer to full)
         if (onGroundTime > 0.1f || inAirTime > 0.5f)
             inAirTime = 0.0f;
     }
@@ -166,6 +175,11 @@ void Actor::AwardPoints(int points, bool kill)
 void Actor::SetPointsCallback(PointsCallback callback)
 {
     pointsCallback = callback;
+}
+
+void Actor::ClearActorsByType()
+{
+    actorsByType.clear();
 }
 
 const std::vector<Actor*>& Actor::ActorsByType(uint32_t typeId)

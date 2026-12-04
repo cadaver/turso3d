@@ -26,7 +26,7 @@ class Octree;
 class PhysicsWorld;
 struct UpdateDrawablesTask;
 struct UpdateNodesTask;
-struct PostUpdateLogicsTask;
+struct PostUpdateLogicTask;
 struct UpdatePhysicsTask;
 
 /// %Scene node's current local transform and parent node id.
@@ -52,7 +52,7 @@ struct LocalTransform
 /// %Scene graph with node and component storage. Always includes an Octree and a PhysicsWorld for rendering and physics simulation.
 class Scene : public Object
 {
-    friend struct PostUpdateLogicsTask;
+    friend struct PostUpdateLogicTask;
     friend struct UpdatePhysicsTask;
 
     OBJECT(TYPEID_SCENE, Scene);
@@ -64,19 +64,19 @@ public:
     static void Register();
 
     /// Clear and load from the binary format. Return true on success.
-    bool Load(Stream& source);
-    /// Save in the binary format. Temporary nodes are skipped.
+    bool Load(Stream& src);
+    /// Save in the binary format. Temporary nodes are skipped. If extra data is set, it is also saved.
     bool Save(Stream& dest);
     /// Clear and load from JSON. Return true on success.
-    bool LoadJSON(Stream& source);
-    /// Save as JSON. Temporary nodes are skipped.
+    bool LoadJSON(Stream& src);
+    /// Save as JSON. Temporary nodes are skipped. If extra data is set, it is also saved.
     bool SaveJSON(Stream& dest);
     /// Load a node hierarchy from the binary format as a new root-level node, without clearing the scene.
-    Node* Instantiate(Stream& source);
+    Node* Instantiate(Stream& src);
     /// Load a node hierarchy from JSON as a new root-level node, without clearing the scene.
-    Node* InstantiateJSON(const JSONValue& source);
+    Node* InstantiateJSON(const JSONValue& src);
     /// Load a node hierarchy from JSON as a new root-level node, without clearing the scene.
-    Node* InstantiateJSON(Stream& source);
+    Node* InstantiateJSON(Stream& src);
 
     /// Process queued removals from last frame, call logic components' update with deltatime, update changed node transforms, and finally notify drawables of changed transforms. Deltatime is clamped to the max deltatime.
     void Update(float deltaTime);
@@ -89,23 +89,29 @@ public:
 
     /// Create a node, optionally as a child of a parent. Not allowed during threaded PostUpdate.
     Node* CreateNode(const std::string& name = JSONValue::emptyString, Node* parent = nullptr);
-    /// Create a node, optionally as a child of a parent. Not allowed during threaded PostUpdate.
     Node* CreateNode(const char* name, Node* parent = nullptr);
     /// Remove a node and its children. Non-immediate removal, or removal during threaded PostUpdate, is queued for the next Update().
     void RemoveNode(Node* node, bool immediate = false);
     /// Remove all nodes. Return false if not allowed due to threaded PostUpdate.
     bool Clear();
+    /// Set extra data to serialize.
+    void SetData(const JSONValue& data_) { data = data_; }
 
     /// Return node by id, or null if not found.
     Node* GetNode(uint32_t id) const;
     /// Return a free node id that is higher than the parent's, for parent-before-child transform update order.
     uint32_t GetFreeNodeId(uint32_t parentId);
+    /// Find a node by name, or null if not found.
+    Node* FindNode(const std::string& name) const;
+    Node* FindNode(const char* name) const;
     Octree* GetOctree() { return octree; }
     PhysicsWorld* GetPhysicsWorld() { return physicsWorld; }
     LightEnvironment* GetLightEnvironment() { return lightEnvironment; }
     float MaxDeltaTime() const { return maxDeltaTime; }
     /// Return whether threaded PostUpdate is in progress, during which nodes and components can not be created or removed.
     bool InPostUpdate() const { return pendingPostUpdateTasks.load() > 0; }
+    /// Return extra deserialized data.
+    const JSONValue& Data() const { return data; }
 
     /// Ensure that a child node has higher id than its parent for correct transform updates. Called internally by Node.
     void EnsureUpdateOrder(Node* node, uint32_t parentId);
@@ -121,13 +127,18 @@ public:
     std::vector<AutoPtr<Component> > physicals;
     std::vector<AutoPtr<Component> > logics;
     std::vector<uint32_t> lastVisible;
-    std::set<uint32_t> freeNodeIds;
+    
+    // Bit storage for nodes with dirty transform
     std::vector<uint64_t> dirtyBits;
     std::vector<uint64_t> dirtyPages;
 
+    // Bit storage for logic component main thread updates, and list of threaded post-updated logic components
     std::vector<uint64_t> logicUpdateBits;
     std::vector<uint64_t> logicUpdatePages;
     std::vector<Logic*> logicPostUpdates;
+    
+    // Node id's that can be reused
+    std::set<uint32_t> freeNodeIds;
 
 private:
     void StoreNodeData(uint32_t id, Node* node, const std::string& name = JSONValue::emptyString, const LocalTransform& localTransform = LocalTransform(), const Matrix3x4& worldTransform = Matrix3x4::IDENTITY, 
@@ -142,12 +153,11 @@ private:
     AutoPtr<LightEnvironment> lightEnvironment;
     std::vector<AutoPtr<UpdateNodesTask> > updateNodesTasks;
     std::vector<AutoPtr<UpdateDrawablesTask> > updateDrawablesTasks;
-    std::vector<AutoPtr<PostUpdateLogicsTask> > updateLogicsTasks;
+    std::vector<AutoPtr<PostUpdateLogicTask> > postUpdateLogicTasks;
     AutoPtr<UpdatePhysicsTask> updatePhysicsTask;
-
-    std::mutex removeQueueMutex;
-    std::vector<uint32_t> removeQueue;
     std::atomic<size_t> pendingPostUpdateTasks;
-
+    std::vector<uint32_t> removeQueue;
+    std::mutex removeQueueMutex;
     float maxDeltaTime;
+    JSONValue data;
 };

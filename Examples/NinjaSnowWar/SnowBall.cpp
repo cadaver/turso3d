@@ -21,6 +21,8 @@ SnowBall::SnowBall() :
 void SnowBall::Register()
 {
     RegisterType<SnowBall>();
+    CopyBaseAttributes<SnowBall, Actor>();
+    RegisterAttribute("duration", &SnowBall::DurationAttr, &SnowBall::SetDurationAttr);
 }
 
 void SnowBall::Init()

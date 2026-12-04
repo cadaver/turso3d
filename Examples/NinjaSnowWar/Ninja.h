@@ -52,14 +52,23 @@ public:
     static void ResetAI();
     /// Increase enemy AI difficulty, called on each enemy kill.
     static void MakeAIHarder();
+    /// Serialize AI parameters.
+    static void SaveAIData(JSONValue& dest);
+    /// Deserialize AI parameters.
+    static void LoadAIData(const JSONValue& src);
 
     void Init() override;
     void Update(float deltaTime) override;
     /// Update animations in a worker thread.
     void PostUpdate(uint32_t threadIndex, float deltaTime) override;
+    /// Resolve target after scene load.
+    void PostLoad(const ObjectResolver& resolver) override;
 
     /// Set controls for the player ninja. Enemies use AI control.
     void SetControls(const Controls& newControls);
+    /// Set aim, used for serialization.
+    void SetAimX(float newAimX) { aimX = newAimX; }
+    void SetAimY(float newAimY) { aimY = newAimY; }
     /// Return aim yaw in degrees.
     float AimX() const { return aimX; }
     /// Return aim pitch in degrees.
@@ -73,6 +82,13 @@ protected:
     void EnemyAIControl(float deltaTime);
     void FindNewTarget();
 
+    /// Target serialization.
+    void SetTargetAttr(uint32_t newTargetId) { pendingTargetId = newTargetId; }
+    uint32_t TargetAttr() const;
+    /// Death timer serialization.
+    void SetDeathTimerAttr(float newDeathTimer);
+    float DeathTimerAttr() const { return deathTimer; }
+    
     Node* characterNode;
     AnimatedModel* characterModel;
     AnimationState* idleState;
@@ -90,7 +106,8 @@ protected:
     bool smokeAdded;
 
     // AI state
-    WeakPtr<Ninja> currentTarget;
+    WeakPtr<Ninja> target;
     float newTargetTimer;
     float dirChangeTimer;
+    uint32_t pendingTargetId;
 };

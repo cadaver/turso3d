@@ -33,10 +33,14 @@ public:
     Actor();
     ~Actor();
 
+    static void Register();
+
     void Init() override;
     /// Remove the actor's scene node.
     void Remove(bool immediate = false);
     void SetSide(int newSide) { side = newSide; }
+    /// Set health only. Used for serialization.
+    void SetHealth(int newHealth) { health = newHealth; }
     /// Set max health and fill current health to it.
     void SetMaxHealth(int newMaxHealth) { health = maxHealth = newMaxHealth; }
     /// Return true if damage taken. Death is handled by the actor on its next update.
@@ -60,6 +64,7 @@ public:
     /// Return whether is on ground, or has been in the air only for a short time. Gives leeway for jumping.
     bool IsSoftGrounded() const{ return inAirTime < 0.25f; }
     int Health() const { return health; }
+    int MaxHealth() const { return maxHealth; }
     int Side() const { return side; }
 
     template <class T> T* SpawnActor(const Vector3& position, const Quaternion& rotation = Quaternion::IDENTITY)
@@ -67,11 +72,13 @@ public:
         return static_cast<T*>(SpawnActor(T::TypeIdStatic(), position, rotation));
     }
 
+    static void SetPointsCallback(PointsCallback callback);
     /// Return all existing actors of a type.
     static const std::vector<Actor*>& ActorsByType(uint32_t typeId);
     /// Return all existing actors.
     static std::vector<Actor*> AllActors();
-    static void SetPointsCallback(PointsCallback callback);
+    /// Clear actors by type after scene load. The proper actors will be reregistered by their Init() functions.
+    static void ClearActorsByType();
 
     template <class T> static const std::vector<Actor*>& ActorsByType()
     {
@@ -79,6 +86,8 @@ public:
     }
 
 protected:
+    void SetMaxHealthAttr(int newMaxHealth) { maxHealth = newMaxHealth; }
+
     Node* node;
     RigidBody* rigidBody;
     uint32_t actorType;

@@ -18,5 +18,9 @@ public:
     void Update(float deltaTime) override;
 
 protected:
+    /// Set duration for serialization.
+    void SetDurationAttr(float newDuration) { duration = newDuration; }
+    float DurationAttr() const { return duration; }
+
     float duration;
 };

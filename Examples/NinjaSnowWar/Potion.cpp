@@ -19,6 +19,7 @@ Potion::Potion()
 void Potion::Register()
 {
     RegisterType<Potion>();
+    CopyBaseAttributes<Potion, Actor>();
 }
 
 void Potion::Init()

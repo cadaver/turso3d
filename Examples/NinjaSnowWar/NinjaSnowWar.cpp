@@ -18,6 +18,7 @@
 #include "Gfx/Gfx.h"
 #include "Gfx/Texture.h"
 #include "Input/Input.h"
+#include "IO/File.h"
 #include "IO/FS.h"
 #include "Math/Random.h"
 #include "Physics/PhysicsWorld.h"
@@ -131,6 +132,44 @@ public:
             return false;
 #endif
 
+        if (Input::KeyPressed(SDLK_F5))
+        {
+            File saveFile("NinjaSnowWar.json", FILE_WRITE);
+            
+            // Save game state to scene extra data
+            JSONValue saveData;
+            saveData["score"] = score;
+            saveData["incrementCounter"] = incrementCounter;
+            saveData["maxEnemies"] = maxEnemies;
+            Ninja::SaveAIData(saveData);
+            scene->SetData(saveData);
+
+            scene->SaveJSON(saveFile);
+        }
+
+        if (Input::KeyPressed(SDLK_F9))
+        {
+            File loadFile("NinjaSnowWar.json", FILE_READ);
+            if (loadFile.IsOpen())
+            {
+                Actor::ClearActorsByType();
+
+                scene->LoadJSON(loadFile);
+
+                // Load game state from scene extra data
+                const JSONValue& loadData = scene->Data();
+                score = (int)loadData["score"].GetNumber();
+                incrementCounter = (int)loadData["incrementCounter"].GetNumber();
+                maxEnemies = (int)loadData["maxEnemies"].GetNumber();
+                Ninja::LoadAIData(loadData);
+
+                // Reacquire player if exists
+                Node* playerNode = scene->FindNode("Player");
+                if (playerNode)
+                    player = playerNode->GetComponent<Ninja>();
+            }
+        }
+
         if (Input::KeyPressed(SDLK_F))
             Gfx::SetFullScreen(Gfx::FullScreen() == WINDOWED ? BORDERLESS_FULLSCREEN : WINDOWED);
 
@@ -241,6 +280,7 @@ private:
             actor->Remove(true);
 
         player = SpawnNinja(PLAYER_SPAWN_POSITION, Quaternion::IDENTITY, SIDE_PLAYER);
+        player->GetNode()->SetName("Player"); // To re-find after load game
 
         Ninja::ResetAI();
         gameOn = true;
@@ -307,7 +347,6 @@ private:
             return;
 
         score += points;
-        hiscore = Max(hiscore, score);
 
         if (kill)
         {
@@ -396,6 +435,8 @@ private:
 
     void UpdateHUD()
     {
+        hiscore = Max(hiscore, score);
+
         ImDrawList* list = ImGui::GetForegroundDrawList();
 
         float width = (float)Gfx::Width();
@@ -453,6 +494,7 @@ private:
 
     void RegisterGameObjects()
     {
+        Actor::Register();
         Ninja::Register();
         SnowBall::Register();
         SnowCrate::Register();

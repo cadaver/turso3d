@@ -41,7 +41,7 @@ struct Polyhedron
 
     Polyhedron Transformed(const Matrix3& transform) const;
     Polyhedron Transformed(const Matrix3x4& transform) const;
-    bool IsEmpty() const { return faces.empty(); }
+    bool Empty() const { return faces.empty(); }
     
     void SetFace(size_t index, const Vector3& v0, const Vector3& v1, const Vector3& v2);
     void SetFace(size_t index, const Vector3& v0, const Vector3& v1, const Vector3& v2, const Vector3& v3);

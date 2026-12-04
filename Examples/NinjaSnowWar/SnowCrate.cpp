@@ -20,6 +20,7 @@ SnowCrate::SnowCrate()
 void SnowCrate::Register()
 {
     RegisterType<SnowCrate>();
+    CopyBaseAttributes<SnowCrate, Actor>();
 }
 
 void SnowCrate::Init()

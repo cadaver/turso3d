@@ -512,7 +512,7 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
                 frustumVolume.Clip(lastCombinedBounds);
 
                 // If volume became empty, skip rendering the view
-                if (frustumVolume.IsEmpty())
+                if (frustumVolume.Empty())
                 {
                     view.render = false;
                     continue;
