@@ -3,6 +3,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 
+#include "../Base/ThreadSafeAllocator.h"
 #include "../IO/Log.h"
 #include "../IO/Stream.h"
 #include "Decompress.h"
@@ -251,7 +252,7 @@ Image::Image() :
 
 void Image::Register()
 {
-    RegisterType<Image>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<Image>());
 }
 
 bool Image::Load(Stream& src)

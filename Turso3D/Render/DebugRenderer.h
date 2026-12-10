@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include "../Base/AutoPtr.h"
 #include "../Base/RefPtr.h"
 #include "../Gfx/GfxDefs.h"
 #include "../Math/Color.h"

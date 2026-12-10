@@ -3,6 +3,7 @@
 #include "Gfx.h"
 #include "GLHeaders.h"
 #include "IndexBuffer.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
@@ -14,8 +15,7 @@ IndexBuffer::IndexBuffer() :
     buffer(0),
     usage(USAGE_DEFAULT),
     numIndices(0),
-    indexSize(0),
-    pendingData(nullptr)
+    indexSize(0)
 {
 }
 
@@ -26,16 +26,9 @@ IndexBuffer::~IndexBuffer()
         FreeGPU();
 }
 
-void IndexBuffer::Register()
-{
-    RegisterType<IndexBuffer>();
-}
-
 bool IndexBuffer::Define(ResourceUsage usage_, size_t numIndices_, uint32_t indexSize_, const void* data)
 {
     ZoneScoped;
-
-    assert(Gfx::IsInitialized());
 
     if (!numIndices_)
     {
@@ -51,13 +44,29 @@ bool IndexBuffer::Define(ResourceUsage usage_, size_t numIndices_, uint32_t inde
     numIndices = numIndices_;
     indexSize = indexSize_;
     usage = usage_;
-    pendingData = nullptr;
 
-    return Create(data);
+    // Allow non-main thread operation for resource loading
+    if (IsMainThread())
+        return Create(data);
+    else
+    {
+        if (data)
+        {
+            QueuedGfxData gfxData;
+            gfxData.start = 0;
+            gfxData.count = numIndices;
+            gfxData.data = new uint8_t[numIndices * indexSize];
+            memcpy(gfxData.data, data, numIndices * indexSize);
+            QueueData(gfxData);
+        }
+        return true;
+    }
 }
 
 bool IndexBuffer::SetData(size_t firstIndex, size_t numIndices_, const void* data, bool discard)
 {
+    ZoneScoped;
+
     if (!data)
     {
         LOGERROR("Null source data for updating index buffer");
@@ -69,8 +78,21 @@ bool IndexBuffer::SetData(size_t firstIndex, size_t numIndices_, const void* dat
         return false;
     }
 
+    if (!IsMainThread())
+    {
+        QueuedGfxData gfxData;
+        gfxData.start = firstIndex;
+        gfxData.count = numIndices_;
+        gfxData.data = new uint8_t[numIndices_ * indexSize];
+        memcpy(gfxData.data, data, numIndices_ * indexSize);
+        QueueData(gfxData);
+        return true;
+    }
+
     if (buffer)
     {
+        assert(IsMainThread());
+
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
         boundIndexBuffer = this;
         boundIndexSize = indexSize;
@@ -86,17 +108,17 @@ bool IndexBuffer::SetData(size_t firstIndex, size_t numIndices_, const void* dat
             glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, firstIndex * indexSize, numIndices_ * indexSize, data);
     }
 
-    pendingData = nullptr;
     return true;
 }
 
 void IndexBuffer::Bind()
 {
+    // Finish data copies early if needed now
+    if (HasQueuedData())
+        Gfx::FlushQueuedData(this);
+
     if (!buffer)
         return;
-
-    if (pendingData)
-        SetData(0, pendingDataSize, pendingData);
 
     if (boundIndexBuffer != this)
     {
@@ -110,6 +132,8 @@ void IndexBuffer::FreeGPU()
 {
     if (buffer)
     {
+        assert(IsMainThread());
+        
         glDeleteBuffers(1, &buffer);
         buffer = 0;
         numIndices = 0;
@@ -123,6 +147,41 @@ void IndexBuffer::FreeGPU()
     }
 }
 
+void IndexBuffer::SetQueuedData(const QueuedGfxData& data)
+{
+    if (!buffer)
+    {
+        if (data.count == numIndices)
+        {
+            Create(data.data);
+            return;
+        }
+        else
+            Create(nullptr);
+    }
+
+    SetData(data.start, data.count, data.data);
+}
+
+void IndexBuffer::StoreGPUData(void* dest, size_t firstIndex, size_t numIndices_) const
+{
+    ZoneScoped;
+
+#ifndef GL_ES_VERSION_3_0
+    assert(IsMainThread());
+
+    if (buffer)
+    {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
+        boundIndexBuffer = const_cast<IndexBuffer*>(this);
+        boundIndexSize = indexSize;
+        glGetBufferSubData(GL_ELEMENT_ARRAY_BUFFER, firstIndex * indexSize, numIndices_ * indexSize, dest);
+    }
+#else
+    LOGERROR("StoreGPUData is not supported on WebGL2");
+#endif
+}
+
 size_t IndexBuffer::BoundIndexSize()
 {
     return boundIndexSize;
@@ -130,6 +189,9 @@ size_t IndexBuffer::BoundIndexSize()
 
 bool IndexBuffer::Create(const void* data)
 {
+    assert(Gfx::IsInitialized());
+    assert(IsMainThread());
+
     if (!buffer)
         glGenBuffers(1, &buffer);
 

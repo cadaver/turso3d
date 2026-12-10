@@ -26,11 +26,6 @@ FrameBuffer::~FrameBuffer()
         FreeGPU();
 }
 
-void FrameBuffer::Register()
-{
-    RegisterType<FrameBuffer>();
-}
-
 bool FrameBuffer::Define(RenderBuffer* colorBuffer, RenderBuffer* depthStencilBuffer)
 {
     ZoneScoped;

@@ -257,8 +257,8 @@ bool Init(SDL_Window* window_)
     mouseCursors[ImGuiMouseCursor_Progress] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_PROGRESS);
     mouseCursors[ImGuiMouseCursor_NotAllowed] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NOT_ALLOWED);
 
-    vertexBuffer = VertexBuffer::Allocate();
-    indexBuffer = IndexBuffer::Allocate();
+    vertexBuffer = new VertexBuffer();
+    indexBuffer = new IndexBuffer();
 
     frameStarted = false;
     shaderLoadAttempted = false;

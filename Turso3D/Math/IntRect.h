@@ -4,7 +4,7 @@
 
 #include "IntVector2.h"
 
-/// 2-dimensional integer rectangle for e.g. viewport definitions.
+/// Two-dimensional integer rectangle for e.g. viewport definitions.
 struct IntRect
 {
     int left;

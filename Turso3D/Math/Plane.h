@@ -4,7 +4,7 @@
 
 #include "Matrix3x4.h"
 
-/// 3-dimensional plane represented with normal and intercept parameter.
+/// Three-dimensional plane represented with normal and intercept parameter.
 struct Plane
 {
     Vector3 normal;

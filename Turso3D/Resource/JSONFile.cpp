@@ -2,12 +2,13 @@
 
 #include "JSONFile.h"
 #include "../Base/AutoPtr.h"
+#include "../Base/ThreadSafeAllocator.h"
 #include "../IO/Log.h"
 #include "../IO/Stream.h"
 
 void JSONFile::Register()
 {
-    RegisterType<JSONFile>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<JSONFile>());
 }
 
 bool JSONFile::Load(Stream& src)

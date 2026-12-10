@@ -650,6 +650,24 @@ Component* Node::GetComponent(uint32_t typeId) const
         return nullptr;
 }
 
+Component* Node::FindComponent(uint32_t typeId, bool recursive) const
+{
+    Component* ret = GetComponent(typeId);
+    if (ret)
+        return ret;
+
+    Node* child = FirstChild();
+    while (child)
+    {
+        Component* childResult = recursive ? child->FindComponent(typeId) : child->GetComponent(typeId);
+        if (childResult)
+            return childResult;
+        child = child->NextSibling();
+    }
+
+    return nullptr;
+}
+
 std::vector<Component*> Node::Components() const
 {
     std::vector<Component*> ret;

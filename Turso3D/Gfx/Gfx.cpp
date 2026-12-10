@@ -1,4 +1,3 @@
-// For conditions of distribution and use, see copyright notice in License.txt
 
 #include "FrameBuffer.h"
 #include "Gfx.h"
@@ -18,12 +17,13 @@
 
 #include <SDL3/SDL.h>
 #include <tracy/Tracy.hpp>
+#include <algorithm>
+#include <mutex>
 
 #ifdef _WIN32
-#include <Windows.h>
 // Prefer the high-performance GPU on switchable GPU systems
 extern "C" {
-    __declspec(dllexport) DWORD NvOptimusEnablement = 1;
+    __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
     __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
@@ -40,7 +40,10 @@ static bool lastColorWrite = false;
 static bool lastDepthWrite = false;
 static bool lastDepthBias = false;
 static bool vsync = false;
-static bool instancingEnabled = false;
+static uint32_t instanceAttributeCount = 0;
+
+static std::mutex queuedDataMutex;
+static std::vector<QueuedGfxData> queuedData;
 
 static const uint32_t glPrimitiveTypes[] =
 {
@@ -103,6 +106,7 @@ namespace Gfx
 {
 
 static void DefineQuadVertexBuffer();
+static void FlushAllQueuedData();
 
 static void SetExclusiveFullScreenMode(const IntVector2& size)
 {
@@ -329,7 +333,8 @@ void Present()
     if (!currentFrame)
         currentFrame = 1;
 
-    // Output any non-main thread queued messages
+    // Upload queued GPU data and ouput any log messages from non-main threads
+    FlushAllQueuedData();
     Log::EndFrame();
 }
 
@@ -636,28 +641,50 @@ void SetDepthBias(float constantBias, float slopeScaleBias)
     }
 }
 
+/// Enable the instance attributes (texcoord 3 onward) needed for the instance vertex size, and disable the rest.
+static void SetInstanceAttributes(uint32_t count)
+{
+    static const uint32_t instanceAttributes[] = { ATTR_TEXCOORD3, ATTR_TEXCOORD4, ATTR_TEXCOORD5 };
+
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        bool enable = i < count;
+        bool enabled = i < instanceAttributeCount;
+        if (enable && !enabled)
+            glEnableVertexAttribArray(instanceAttributes[i]);
+        else if (!enable && enabled)
+            glDisableVertexAttribArray(instanceAttributes[i]);
+    }
+
+    instanceAttributeCount = count;
+}
+
+/// Bind the instance vertex buffer and point the instance attributes at the first instance. Each Vector4 of instance data uses one texcoord attribute, up to 3 (a Matrix3x4).
+static void BindInstanceData(VertexBuffer* instanceVertexBuffer, size_t instanceStart)
+{
+    static const uint32_t instanceAttributes[] = { ATTR_TEXCOORD3, ATTR_TEXCOORD4, ATTR_TEXCOORD5 };
+
+    uint32_t instanceVertexSize = instanceVertexBuffer->VertexSize();
+    uint32_t count = Clamp(instanceVertexSize / (uint32_t)sizeof(Vector4), 1u, 3u);
+    SetInstanceAttributes(count);
+
+    instanceVertexBuffer->Bind(0);
+    for (uint32_t i = 0; i < count; ++i)
+        glVertexAttribPointer(instanceAttributes[i], 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize + i * sizeof(Vector4)));
+}
+
 void Draw(PrimitiveType type, uint32_t drawStart, uint32_t drawCount)
 {
-    if (instancingEnabled)
-    {
-        glDisableVertexAttribArray(ATTR_TEXCOORD3);
-        glDisableVertexAttribArray(ATTR_TEXCOORD4);
-        glDisableVertexAttribArray(ATTR_TEXCOORD5);
-        instancingEnabled = false;
-    }
+    if (instanceAttributeCount)
+        SetInstanceAttributes(0);
 
     glDrawArrays(glPrimitiveTypes[type], drawStart, drawCount);
 }
 
 void DrawIndexed(PrimitiveType type, size_t drawStart, uint32_t drawCount)
 {
-    if (instancingEnabled)
-    {
-        glDisableVertexAttribArray(ATTR_TEXCOORD3);
-        glDisableVertexAttribArray(ATTR_TEXCOORD4);
-        glDisableVertexAttribArray(ATTR_TEXCOORD5);
-        instancingEnabled = false;
-    }
+    if (instanceAttributeCount)
+        SetInstanceAttributes(0);
 
     size_t indexSize = IndexBuffer::BoundIndexSize();
     if (indexSize)
@@ -669,20 +696,7 @@ void DrawInstanced(PrimitiveType type, uint32_t drawStart, uint32_t drawCount, V
     if (!instanceVertexBuffer)
         return;
 
-    if (!instancingEnabled)
-    {
-        glEnableVertexAttribArray(ATTR_TEXCOORD3);
-        glEnableVertexAttribArray(ATTR_TEXCOORD4);
-        glEnableVertexAttribArray(ATTR_TEXCOORD5);
-        instancingEnabled = true;
-    }
-
-    uint32_t instanceVertexSize = instanceVertexBuffer->VertexSize();
-
-    instanceVertexBuffer->Bind(0);
-    glVertexAttribPointer(ATTR_TEXCOORD3, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize));
-    glVertexAttribPointer(ATTR_TEXCOORD4, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize + sizeof(Vector4)));
-    glVertexAttribPointer(ATTR_TEXCOORD5, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize + 2 * sizeof(Vector4)));
+    BindInstanceData(instanceVertexBuffer, instanceStart);
     glDrawArraysInstanced(glPrimitiveTypes[type], drawStart, drawCount, instanceCount);
 }
 
@@ -693,20 +707,7 @@ void DrawIndexedInstanced(PrimitiveType type, size_t drawStart, uint32_t drawCou
     if (!instanceVertexBuffer || !indexSize)
         return;
 
-    if (!instancingEnabled)
-    {
-        glEnableVertexAttribArray(ATTR_TEXCOORD3);
-        glEnableVertexAttribArray(ATTR_TEXCOORD4);
-        glEnableVertexAttribArray(ATTR_TEXCOORD5);
-        instancingEnabled = true;
-    }
-
-    uint32_t instanceVertexSize = instanceVertexBuffer->VertexSize();
-
-    instanceVertexBuffer->Bind(0);
-    glVertexAttribPointer(ATTR_TEXCOORD3, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize));
-    glVertexAttribPointer(ATTR_TEXCOORD4, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize + sizeof(Vector4)));
-    glVertexAttribPointer(ATTR_TEXCOORD5, 4, GL_FLOAT, GL_FALSE, instanceVertexSize, (const void*)(instanceStart * instanceVertexSize + 2 * sizeof(Vector4)));
+    BindInstanceData(instanceVertexBuffer, instanceStart);
     glDrawElementsInstanced(glPrimitiveTypes[type], drawCount, indexSize == sizeof(uint16_t) ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, (const void*)(drawStart * indexSize), instanceCount);
 }
 
@@ -799,8 +800,84 @@ void DefineQuadVertexBuffer()
         VertexElement(ELEM_VECTOR3, SEM_POSITION),
         VertexElement(ELEM_VECTOR2, SEM_TEXCOORD)
     };
-    quadVertexBuffer = VertexBuffer::Allocate();
+    quadVertexBuffer = new VertexBuffer();
     quadVertexBuffer->Define(USAGE_DEFAULT, 6, vertexDeclaration, quadVertexData);
+}
+
+void QueueData(const QueuedGfxData& data)
+{
+    assert(data.target);
+
+    std::lock_guard<std::mutex> lock(queuedDataMutex);
+    data.target->numPendingData.fetch_add(1);
+    queuedData.push_back(data);
+}
+
+void RemoveQueuedData(GfxDataTarget* source)
+{
+    std::lock_guard<std::mutex> lock(queuedDataMutex);
+
+    for (size_t i = 0; i < queuedData.size();)
+    {
+        if (queuedData[i].target == source)
+        {
+            std::swap(queuedData[i], queuedData.back());
+            queuedData.pop_back();
+        }
+        else
+            ++i;
+    }
+}
+
+void FlushQueuedData(GfxDataTarget* source)
+{
+    ZoneScoped;
+
+    static std::vector<QueuedGfxData> sourceSpecificData;
+
+    // Only collect the needed data for the object under lock guard, do GPU uploads after
+    {
+        std::lock_guard<std::mutex> lock(queuedDataMutex);
+        for (size_t i = 0; i < queuedData.size();)
+        {
+            if (queuedData[i].target == source)
+            {
+                sourceSpecificData.push_back(queuedData[i]);
+                std::swap(queuedData[i], queuedData.back());
+                queuedData.pop_back();
+            }
+            else
+                ++i;
+        }
+    }
+
+    for (auto it = sourceSpecificData.begin(); it != sourceSpecificData.end(); ++it)
+    {
+        it->target->SetQueuedData(*it);
+        it->target->numPendingData.fetch_sub(1);
+    }
+
+    sourceSpecificData.clear();
+}
+
+void FlushAllQueuedData()
+{
+    ZoneScoped;
+
+    static std::vector<QueuedGfxData> queuedDataCopy;
+
+    {
+        std::lock_guard<std::mutex> lock(queuedDataMutex);
+        std::swap(queuedData, queuedDataCopy);
+    }
+
+    for (auto it = queuedDataCopy.begin(); it != queuedDataCopy.end(); ++it)
+    {
+        it->target->SetQueuedData(*it);
+        it->target->numPendingData.fetch_sub(1);
+    }
+
+    queuedDataCopy.clear();
 }
 
 }

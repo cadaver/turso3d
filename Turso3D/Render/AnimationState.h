@@ -5,6 +5,8 @@
 #include "../Base/Object.h"
 #include "../IO/StringHash.h"
 
+#include <vector>
+
 class Animation;
 class Node;
 struct AnimationTrack;

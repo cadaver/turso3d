@@ -3,28 +3,27 @@
 #pragma once
 
 #include "GfxDefs.h"
-#include "../Base/Object.h"
+#include "../Base/RefPtr.h"
+
+#include <vector>
 
 /// GPU vertex buffer.
-class VertexBuffer : public RefCountedObject
+class VertexBuffer : public RefCounted, public GfxDataTarget
 {
-    OBJECT(TYPEID_VERTEXBUFFER, VertexBuffer);
-
 public:
     VertexBuffer();
     ~VertexBuffer();
 
-    static void Register();
-
-    /// Define buffer with vertex format and optional initial data. Element offsets are calculated automatically.
+    /// Define buffer with vertex format and optional initial data. Element offsets are calculated automatically. Safe also from non-main thread, provided there are no concurrent updates.
     bool Define(ResourceUsage usage, size_t numVertices, const std::vector<VertexElement>& elements, const void* data = nullptr);
-    /// Update vertices. Discard orphans the previous buffer contents to avoid GPU stalls; data outside the updated range becomes undefined.
+    /// Update vertices. Discard orphans the previous buffer contents to avoid GPU stalls; data outside the updated range becomes undefined. Safe also from non-main thread, provided there are no concurrent updates.
     bool SetData(size_t firstVertex, size_t numVertices, const void* data, bool discard = false);
-    /// Set data to be uploaded from the start of the buffer on next Bind(). Safe to call outside the main thread. The data must remain valid until then. Zero vertex count means the whole buffer.
-    void SetPendingData(const void* data, size_t numVertices_ = 0) { pendingData = data; pendingDataSize = numVertices_ ? numVertices_ : numVertices; }
     /// Bind and set up vertex attribute pointers for the attributes in the mask that the buffer has. Mask 0 only binds the buffer, for setting up instancing attributes.
     void Bind(uint32_t attributeMask);
     void FreeGPU();
+
+    /// Finish creation / data copy operation in the main thread.
+    void SetQueuedData(const QueuedGfxData& data) override;
 
     size_t NumVertices() const { return numVertices; }
     size_t NumElements() const { return elements.size(); }
@@ -35,11 +34,15 @@ public:
     uint32_t Attributes() const { return attributes; }
     ResourceUsage Usage() const { return usage; }
     bool IsDynamic() const { return usage == USAGE_DYNAMIC; }
+    /// Store current GPU data. Buffer must be large enough. Can only be called from the main thread.
+    void StoreGPUData(void* dest, size_t firstVertex, size_t numVertices) const;
 
     uint32_t GPUBuffer() const { return buffer; }
 
     /// Return bitmask of vertex attributes for a vertex format.
     static uint32_t CalculateAttributeMask(const std::vector<VertexElement>& elements);
+    /// Return total size of vertex elements.
+    static uint32_t CalculateVertexSize(const std::vector<VertexElement>& elements);
     /// Return size of a vertex element in bytes.
     static uint32_t VertexElementSize(const VertexElement& element);
 
@@ -52,6 +55,4 @@ private:
     uint32_t vertexSize;
     uint32_t attributes;
     std::vector<VertexElement> elements;
-    const void* pendingData;
-    size_t pendingDataSize;
 };

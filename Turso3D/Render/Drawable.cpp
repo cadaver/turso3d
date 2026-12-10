@@ -3,6 +3,7 @@
 #include "Camera.h"
 #include "DebugRenderer.h"
 #include "Drawable.h"
+#include "Geometry.h"
 #include "Material.h"
 #include "Octree.h"
 #include "../Gfx/Gfx.h"
@@ -11,31 +12,6 @@
 #include "../Scene/Node.h"
 
 #include <algorithm>
-
-Geometry::Geometry() :
-    drawStart(0),
-    drawCount(0),
-    lodDistance(0.0f),
-    cpuIndexSize(0),
-    cpuDrawStart(0)
-{
-}
-
-Geometry::~Geometry()
-{
-}
-
-float Geometry::HitDistance(const Ray& ray, Vector3* outNormal) const
-{
-    if (!cpuPositionData)
-        return M_MAX_FLOAT;
-
-    // Use the CPU-side draw start, as drawStart may be offset into a combined GPU buffer
-    if (cpuIndexData)
-        return ray.HitDistance(cpuPositionData, sizeof(Vector3), cpuIndexData, cpuIndexSize, cpuDrawStart, drawCount, outNormal);
-    else
-        return ray.HitDistance(cpuPositionData, sizeof(Vector3), cpuDrawStart, drawCount, outNormal);
-}
 
 SourceBatch::SourceBatch() :
     geometry(nullptr)
@@ -99,7 +75,7 @@ void Drawable::SetScene(Scene* scene_, uint32_t id_, uint32_t oldId)
     Component::SetScene(scene_, id_, oldId);
 }
 
-void Drawable::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& /*result*/, Camera* /*camera*/)
+void Drawable::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& /*result*/, Camera* /*camera*/, Camera* /*shadowCamera*/)
 {
 }
 

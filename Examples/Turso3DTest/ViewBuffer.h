@@ -3,9 +3,9 @@
 #pragma once
 
 #include "Base/AutoPtr.h"
+#include "Gfx/FrameBuffer.h"
 #include "Math/Vector4.h"
 
-class FrameBuffer;
 class ShaderProgram;
 class Texture;
 class View;
@@ -20,21 +20,23 @@ public:
     /// Set SSAO parameters: sample radius (x), depth difference falloff (y), strength (z) and max screen-space radius (w).
     void SetSSAOParameters(const Vector4& parameters);
     /// Update buffers to current config and window render size. Call before rendering.
-    void UpdateBuffers(bool ssao, int multisample);
-    /// Render a view to intermediate buffers as necessary and blit to backbuffer, and leave the backbuffer bound for UI and debug rendering.
+    void UpdateBuffers(bool ssao, uint8_t multisample);
+    /// Render a view to intermediate buffers as necessary. Leave the destination framebuffer bound for debug rendering.
     void Render(View* view);
+    /// Blit to backbuffer and leave it bound.
+    void Blit();
 
 private:
-    AutoPtr<FrameBuffer> viewFbo;
-    AutoPtr<FrameBuffer> viewMRTFbo;
+    FrameBuffer viewFbo;
+    FrameBuffer viewMRTFbo;
+    FrameBuffer ssaoFbo;
+    FrameBuffer msaaResolveSrcFbo;
+    FrameBuffer msaaResolveDestFbo;
+
     AutoPtr<Texture> colorBuffer;
     AutoPtr<Texture> normalBuffer;
     AutoPtr<Texture> depthStencilBuffer;
     AutoPtr<Texture> noiseTexture;
-
-    AutoPtr<FrameBuffer> ssaoFbo;
-    AutoPtr<FrameBuffer> msaaResolveSrcFbo;
-    AutoPtr<FrameBuffer> msaaResolveDestFbo;
     AutoPtr<Texture> normalResolveBuffer;
     AutoPtr<Texture> depthResolveBuffer;
     AutoPtr<Texture> ssaoTexture;
@@ -43,6 +45,6 @@ private:
     RefPtr<ShaderProgram> ssaoBlurProgram;
 
     bool ssao;
-    int multisample;
+    uint8_t multisample;
     Vector4 ssaoParameters;
 };

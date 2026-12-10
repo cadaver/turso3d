@@ -43,4 +43,4 @@ if (NOT EMSCRIPTEN)
     target_link_libraries (${TARGET_NAME} PUBLIC GLEW)
 endif ()
 
-target_link_libraries (${TARGET_NAME} PUBLIC ImGui Jolt MojoAL SDL3-static STB Tracy)
+target_link_libraries (${TARGET_NAME} PUBLIC Cgltf ImGui Jolt MeshOptimizer MojoAL SDL3-static STB Tracy)

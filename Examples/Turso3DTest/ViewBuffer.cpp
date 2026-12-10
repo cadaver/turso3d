@@ -15,19 +15,14 @@
 ViewBuffer::ViewBuffer() :
     ssao(false),
     multisample(1),
-    ssaoParameters(Vector4(0.15f, 1.0f, 0.050f, 0.15f))
+    ssaoParameters(Vector4(0.15f, 1.0f, 0.2f, 0.15f))
 {
     // Rendering result framebuffers and textures
-    viewFbo = FrameBuffer::Allocate();
-    viewMRTFbo = FrameBuffer::Allocate();
     colorBuffer = Texture::Allocate();
     normalBuffer = Texture::Allocate();
     depthStencilBuffer = Texture::Allocate();
 
     // Extra buffers needed for SSAO and multisampling resolve when using SSAO with multisampling
-    ssaoFbo = FrameBuffer::Allocate();
-    msaaResolveSrcFbo = FrameBuffer::Allocate();
-    msaaResolveDestFbo = FrameBuffer::Allocate();
     normalResolveBuffer = Texture::Allocate();
     depthResolveBuffer = Texture::Allocate();
     ssaoTexture = Texture::Allocate();
@@ -66,14 +61,14 @@ void ViewBuffer::SetSSAOParameters(const Vector4& parameters)
     ssaoParameters = parameters;
 }
 
-void ViewBuffer::UpdateBuffers(bool ssao_, int multisample_)
+void ViewBuffer::UpdateBuffers(bool ssao_, uint8_t multisample_)
 {
     // Recreate rendertarget textures if window resolution changed
     int width = Gfx::RenderWidth();
     int height = Gfx::RenderHeight();
 
     ssao = ssao_;
-    multisample = Max(multisample_, 1);
+    multisample = multisample_ ? multisample_ : 1;
 
     if (!ssaoProgram || !ssaoBlurProgram)
         ssao = false;
@@ -86,12 +81,12 @@ void ViewBuffer::UpdateBuffers(bool ssao_, int multisample_)
         depthStencilBuffer->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
         normalBuffer->Define(TEX_2D, IntVector2(width, height), FMT_RGBA8, multisample);
         normalBuffer->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
-        viewFbo->Define(colorBuffer, depthStencilBuffer);
+        viewFbo.Define(colorBuffer, depthStencilBuffer);
 
         std::vector<Texture*> mrt;
         mrt.push_back(colorBuffer.Get());
         mrt.push_back(normalBuffer.Get());
-        viewMRTFbo->Define(mrt, depthStencilBuffer);
+        viewMRTFbo.Define(mrt, depthStencilBuffer);
 
         if (multisample > 1)
         {
@@ -100,14 +95,14 @@ void ViewBuffer::UpdateBuffers(bool ssao_, int multisample_)
             normalResolveBuffer->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
             depthResolveBuffer->Define(TEX_2D, IntVector2(width, height), FMT_D32);
             depthResolveBuffer->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
-            msaaResolveSrcFbo->Define(normalBuffer, depthStencilBuffer);
-            msaaResolveDestFbo->Define(normalResolveBuffer, depthResolveBuffer);
+            msaaResolveSrcFbo.Define(normalBuffer, depthStencilBuffer);
+            msaaResolveDestFbo.Define(normalResolveBuffer, depthResolveBuffer);
         }
         else
         {
             // When multisampling switched off, destroy the GPU-side resolve textures and framebuffer objects to free up memory
-            msaaResolveSrcFbo->FreeGPU();
-            msaaResolveDestFbo->FreeGPU();
+            msaaResolveSrcFbo.FreeGPU();
+            msaaResolveDestFbo.FreeGPU();
             depthResolveBuffer->FreeGPU();
             normalResolveBuffer->FreeGPU();
         }
@@ -118,7 +113,7 @@ void ViewBuffer::UpdateBuffers(bool ssao_, int multisample_)
     {
         ssaoTexture->Define(TEX_2D, IntVector2(colorBuffer->Width() / 2, colorBuffer->Height() / 2), FMT_R32F, 1, 1);
         ssaoTexture->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
-        ssaoFbo->Define(ssaoTexture, nullptr);
+        ssaoFbo.Define(ssaoTexture, nullptr);
     }
 }
 
@@ -127,9 +122,9 @@ void ViewBuffer::Render(View* view)
     // The default opaque shaders can write both color (first RT) and view-space normals (second RT).
     // If going to render SSAO, bind both rendertargets, else just the color RT
     if (ssao)
-        Gfx::SetFrameBuffer(viewMRTFbo);
+        Gfx::SetFrameBuffer(&viewMRTFbo);
     else
-        Gfx::SetFrameBuffer(viewFbo);
+        Gfx::SetFrameBuffer(&viewFbo);
 
     int width = Gfx::RenderWidth();
     int height = Gfx::RenderHeight();
@@ -149,9 +144,9 @@ void ViewBuffer::Render(View* view)
 
         // Resolve multisampled depth and normals before rendering and use the resolved textures for SSAO sampling
         if (multisample > 1)
-            Gfx::Blit(msaaResolveDestFbo, IntRect(0, 0, width, height), msaaResolveSrcFbo, IntRect(0, 0, width, height), true, true, FILTER_POINT);
+            Gfx::Blit(&msaaResolveDestFbo, IntRect(0, 0, width, height), &msaaResolveSrcFbo, IntRect(0, 0, width, height), true, true, FILTER_POINT);
 
-        Gfx::SetFrameBuffer(ssaoFbo);
+        Gfx::SetFrameBuffer(&ssaoFbo);
         Gfx::SetViewport(IntRect(0, 0, ssaoTexture->Width(), ssaoTexture->Height()));
         Gfx::SetProgram(ssaoProgram);
         Gfx::SetUniform(ssaoProgram, "noiseInvSize", Vector2(ssaoTexture->Width() / 4.0f, ssaoTexture->Height() / 4.0f));
@@ -167,23 +162,29 @@ void ViewBuffer::Render(View* view)
         Gfx::SetTexture(1, nullptr);
         Gfx::SetTexture(2, nullptr);
 
-        Gfx::SetFrameBuffer(viewFbo);
+        Gfx::SetFrameBuffer(&viewFbo);
         Gfx::SetViewport(fullRect);
         Gfx::SetProgram(ssaoBlurProgram);
         Gfx::SetUniform(ssaoBlurProgram, "blurInvSize", Vector2(1.0f / ssaoTexture->Width(), 1.0f / ssaoTexture->Height()));
         Gfx::SetTexture(0, ssaoTexture);
-        Gfx::SetRenderState(BLEND_SUBTRACT, CULL_NONE, CMP_ALWAYS, true, false);
+        Gfx::SetRenderState(BLEND_MULTIPLY, CULL_NONE, CMP_ALWAYS, true, false);
         Gfx::DrawQuad();
         Gfx::SetTexture(0, nullptr);
     }
 
     // Render alpha geometry. Now only the color rendertarget is needed
-    Gfx::SetFrameBuffer(viewFbo);
+    Gfx::SetFrameBuffer(&viewFbo);
     Gfx::SetViewport(fullRect);
     view->RenderAlpha();
+}
 
-    // Blit rendered contents to backbuffer, leave backbuffer bound with full viewport
-    Gfx::Blit(nullptr, IntRect(0, 0, width, height), viewFbo, IntRect(0, 0, width, height), true, false, FILTER_POINT);
+void ViewBuffer::Blit()
+{
+    int width = Gfx::RenderWidth();
+    int height = Gfx::RenderHeight();
+    IntRect fullRect = IntRect(0, 0, width, height);
+
+    Gfx::Blit(nullptr, IntRect(0, 0, width, height), &viewFbo, IntRect(0, 0, width, height), true, false, FILTER_POINT);
     Gfx::SetFrameBuffer(nullptr);
     Gfx::SetViewport(fullRect);
 }

@@ -5,20 +5,21 @@
 #include "Allocator.h"
 #include "RefPtr.h"
 
-#include <map>
 #include <string>
 
 const uint32_t NO_TYPEID = 0x0;
 
 // Resources
-const uint32_t TYPEID_IMAGE = 0x1;
-const uint32_t TYPEID_JSONFILE = 0x2;
-const uint32_t TYPEID_TEXTURE = 0x3;
-const uint32_t TYPEID_SHADER = 0x4;
-const uint32_t TYPEID_MODEL = 0x5;
-const uint32_t TYPEID_MATERIAL = 0x6;
-const uint32_t TYPEID_ANIMATION = 0x7;
-const uint32_t TYPEID_AUDIOFILE = 0x8;
+const uint32_t TYPEID_RESOURCE = 0x1;
+const uint32_t TYPEID_IMAGE = 0x2;
+const uint32_t TYPEID_JSONFILE = 0x3;
+const uint32_t TYPEID_TEXTURE = 0x4;
+const uint32_t TYPEID_SHADER = 0x5;
+const uint32_t TYPEID_MODEL = 0x6;
+const uint32_t TYPEID_MATERIAL = 0x7;
+const uint32_t TYPEID_ANIMATION = 0x8;
+const uint32_t TYPEID_GLTFFILE = 0x9;
+const uint32_t TYPEID_AUDIOFILE = 0xa;
 
 // Scene nodes and subsystems
 const uint32_t TYPEID_NODE = 0x10;
@@ -27,15 +28,9 @@ const uint32_t TYPEID_OCTREE = 0x12;
 const uint32_t TYPEID_PHYSICSWORLD = 0x13;
 const uint32_t TYPEID_LIGHTENVIRONMENT = 0x14;
 
-// GFX objects
-const uint32_t TYPEID_VERTEXBUFFER = 0x15;
-const uint32_t TYPEID_INDEXBUFFER = 0x16;
-const uint32_t TYPEID_UNIFORMBUFFER = 0x17;
-const uint32_t TYPEID_RENDERBUFFER = 0x18;
-const uint32_t TYPEID_FRAMEBUFFER = 0x19;
-const uint32_t TYPEID_SHADERPROGRAM = 0x1a;
-const uint32_t TYPEID_PASS = 0x1b;
-const uint32_t TYPEID_ANIMATIONSTATE = 0x1c;
+// Block-allocated render objects
+const uint32_t TYPEID_PASS = 0x15;
+const uint32_t TYPEID_ANIMATIONSTATE = 0x16;
 
 // Drawable components
 const uint32_t TYPEID_DRAWABLE = 0x20;

@@ -6,7 +6,7 @@
 
 #include <string>
 
-/// 3-dimensional integer vector.
+/// Three-dimensional integer vector.
 class IntVector3
 {
 public:

@@ -5,15 +5,12 @@
 #include "DebugRenderer.h"
 #include "Light.h"
 #include "Octree.h"
+#include "ShadowMap.h"
 #include "../Base/Tasks.h"
+#include "../Gfx/Gfx.h"
+#include "../Gfx/Texture.h"
 #include "../Math/AreaAllocator.h"
 #include "../Math/Polyhedron.h"
-#include "../Gfx/FrameBuffer.h"
-#include "../Gfx/Gfx.h"
-#include "../Gfx/Shader.h"
-#include "../Gfx/ShaderProgram.h"
-#include "../Gfx/Texture.h"
-#include "../Resource/Cache.h"
 #include "../Scene/Node.h"
 
 #include <tracy/Tracy.hpp>
@@ -87,69 +84,6 @@ ShadowView::ShadowView() :
 
 ShadowView::~ShadowView()
 {
-}
-
-ShadowMap::ShadowMap()
-{
-}
-
-ShadowMap::~ShadowMap()
-{
-}
-
-void ShadowMap::Init(int cascadeSize, int atlasSize, TextureFormat format)
-{
-    for (uint32_t i = 0; i < 2; ++i)
-    {
-        if (!textures[i])
-            textures[i] = Texture::Allocate();
-
-        textures[i]->Define(TEX_2D, i == SM_CASCADE ? IntVector2(cascadeSize * 2, cascadeSize) : IntVector2(atlasSize, atlasSize), format);
-        textures[i]->DefineSampler(COMPARE_BILINEAR, ADDRESS_CLAMP);
-
-        if (!buffers[i])
-            buffers[i] = FrameBuffer::Allocate();
-
-        buffers[i]->Define(nullptr, textures[i]);
-    }
-}
-
-void ShadowMap::Reset()
-{
-    for (uint32_t i = 0; i < 2; ++i)
-    {
-        if (textures[i])
-            allocators[i].Reset(textures[i]->Width(), textures[i]->Height(), 0, 0, false);
-    }
-}
-
-void ShadowMap::RenderDebug(const IntRect& viewport)
-{
-    if (!debugProgram)
-    {
-        Shader* shader = Cache::Load<Shader>("Shaders/DebugShadow.glsl");
-        if (!shader)
-            return;
-        debugProgram = shader->CreateProgram();
-    }
-
-    IntRect cascadeViewport(viewport.left, viewport.top, viewport.right - viewport.Width() / 3, viewport.bottom);
-    IntRect atlasViewport(cascadeViewport.right, viewport.top, viewport.right, viewport.bottom);
-    
-    Gfx::SetViewport(cascadeViewport);
-    Gfx::SetRenderState(BLEND_REPLACE, CULL_NONE, CMP_ALWAYS, true, false);
-    Gfx::SetProgram(debugProgram);
-    Gfx::SetTexture(0, textures[0]);
-    Gfx::DrawQuad();
-    Gfx::SetViewport(atlasViewport);
-    Gfx::SetTexture(0, textures[1]);
-    Gfx::DrawQuad();
-    Gfx::SetTexture(0, nullptr);
-}
-
-bool ShadowMap::IsInitialized() const
-{
-    return textures[SM_CASCADE].Get() && textures[SM_ATLAS].Get();
 }
 
 Light::Light() :
@@ -358,6 +292,11 @@ Sphere Light::WorldSphere() const
     return Sphere(scene->worldTransforms[id].Translation(), range);
 }
 
+uint32_t Light::ShadowTextureIndex() const
+{
+    return lightType == LIGHT_DIRECTIONAL ? SM_CASCADE : SM_ATLAS;
+}
+
 void Light::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance_) const
 {
     if (lightType == LIGHT_SPOT)
@@ -395,12 +334,7 @@ void Light::RenderDebug(DebugRenderer* debug) const
     if (lightType == LIGHT_SPOT)
         debug->AddFrustum(WorldFrustum(), color, false);
     else if (lightType == LIGHT_POINT)
-    {
-        for (size_t i = 0; i < shadowViews.size(); ++i)
-        {
-            debug->AddFrustum(shadowViews[i].shadowCamera.WorldFrustum(), color, false);
-        }
-    }
+        debug->AddSphere(WorldSphere(), color, false);
 }
 
 void Light::PostTransformUpdate(uint32_t threadIndex)
@@ -1091,7 +1025,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
             else
             {
                 for (auto it = drawables.begin(); it != drawables.end(); ++it)
-                    (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera);
+                    (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
             }
         }
         break;
@@ -1125,7 +1059,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
 
                 // Positive X
                 if ((faceMask & 1) && views[0].render)
-                    drawable->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera);
+                    drawable->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
                 else
                     drawables.erase(drawables.begin() + i);
 
@@ -1135,7 +1069,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
                     if (faceMask & (1 << j) && views[j].render)
                     {
                         views[j].drawables.push_back(drawable);
-                        drawable->PrepareShadowRender(threadIndex, views[j].batchResult, view->mainCamera);
+                        drawable->PrepareShadowRender(threadIndex, views[j].batchResult, view->mainCamera, &view->shadowCamera);
                     }
                 }
             }
@@ -1151,7 +1085,7 @@ void CollectShadowBatchesTask::Run(uint32_t threadIndex)
                 octree->CollectShadowCasters(drawables, octree->Root(), view->shadowCamera.WorldFrustum(), viewMask);
 
             for (auto it = drawables.begin(); it != drawables.end(); ++it)
-                (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera);
+                (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
         }
         break;
     }
@@ -1165,7 +1099,7 @@ void ProcessDirLightCastersTask::Run(uint32_t threadIndex)
     Light* light = view->light;
 
     for (Drawable** ptr = start; ptr != end; ++ptr)
-        (*ptr)->PrepareShadowRender(threadIndex, batchResult, view->mainCamera);
+        (*ptr)->PrepareShadowRender(threadIndex, batchResult, view->mainCamera, &view->shadowCamera);
 
     light->pendingDirLightTasks.fetch_sub(1);
 }

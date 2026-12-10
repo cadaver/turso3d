@@ -3,20 +3,16 @@
 #pragma once
 
 #include "GfxDefs.h"
+#include "../Base/RefPtr.h"
 #include "../IO/JSONValue.h"
 #include "../IO/StringHash.h"
-#include "../Base/Object.h"
 
 /// GPU vertex and fragment shader combination.
-class ShaderProgram : public RefCountedObject
+class ShaderProgram : public RefCounted
 {
-    OBJECT(TYPEID_SHADERPROGRAM, ShaderProgram);
-
 public:
     ShaderProgram();
     ~ShaderProgram();
-
-    static void Register();
 
     /// Compile and link from combined shader source code. Defines are space-separated, optionally with values as NAME=VALUE. Shader name is used in log messages.
     bool Define(const std::string& sourceCode, const std::string& shaderName = JSONValue::emptyString, const std::string& vsDefines = JSONValue::emptyString, const std::string& fsDefines = JSONValue::emptyString);

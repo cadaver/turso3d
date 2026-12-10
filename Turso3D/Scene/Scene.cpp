@@ -340,7 +340,7 @@ void Scene::RemoveNode(Node* node, bool immediate)
     
     if (InPostUpdate() || !immediate)
     {
-        std::lock_guard<std::mutex> lock(removeQueueMutex);
+        SpinLockGuard lock(removeQueueLock);
         removeQueue.push_back(node->Id());
         return;
     }

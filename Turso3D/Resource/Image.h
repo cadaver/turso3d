@@ -70,7 +70,7 @@ public:
     int Depth() const { return size.z; }
     /// Return number of 8-bit color components, or 0 for other formats.
     size_t Components() const { return components[format]; }
-    size_t NumLevels() const { return numLevels; }
+    uint8_t NumLevels() const { return numLevels; }
     /// Return bytes per pixel. 0 for compressed formats.
     size_t PixelByteSize() const { return pixelByteSizes[format]; }
     bool IsCompressed() const { return ::IsCompressed(format); }
@@ -94,7 +94,7 @@ public:
 private:
     IntVector3 size;
     TextureFormat format;
-    size_t numLevels;
+    uint8_t numLevels;
     AutoArrayPtr<uint8_t> data;
 
     static uint8_t* DecodePixelData(Stream& src, int& width, int& height, int& depth, int& components);

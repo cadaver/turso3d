@@ -1,8 +1,14 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "Camera.h"
+#include "BillboardSet.h"
 #include "Light.h"
+#include "LightEnvironment.h"
 #include "Material.h"
+#include "Model.h"
+#include "OcclusionBuffer.h"
+#include "Octree.h"
+#include "ShadowMap.h"
 #include "View.h"
 #include "../Base/Tasks.h"
 #include "../Base/ThreadUtils.h"
@@ -11,13 +17,10 @@
 #include "../Gfx/IndexBuffer.h"
 #include "../Gfx/ShaderProgram.h"
 #include "../Gfx/Texture.h"
+#include "../Gfx/TextureBuffer.h"
 #include "../Gfx/UniformBuffer.h"
 #include "../Gfx/VertexBuffer.h"
-#include "../Render/AnimatedModel.h"
-#include "../Render/BillboardSet.h"
-#include "../Render/LightEnvironment.h"
-#include "../Render/OcclusionBuffer.h"
-#include "../Render/Octree.h"
+#include "../IO/StringUtils.h"
 #include "../Resource/Image.h"
 #include "../Scene/Node.h"
 
@@ -87,6 +90,7 @@ struct SortBatchesTask : public Task
 
     std::vector<Batch>* batches;
     uint32_t instanceWritePos;
+    uint32_t billboardWritePos;
     bool byDistance;
 };
 
@@ -103,20 +107,43 @@ struct CullLightsTask : public Task
 
 static std::vector<Matrix3x4> instanceMatrixData;
 static std::vector<uint8_t> skinMatrixData;
+static std::vector<Vector4> skinInstanceData;
 static std::vector<BillboardVertex> billboardData;
 
 static bool instanceMatrixDataDirty = false;
 static bool skinMatrixDataDirty = false;
+static bool skinInstanceDataDirty = false;
 static bool billboardDataDirty = false;
 static bool perObjectBuffersUploaded = false;
 
 static AutoPtr<VertexBuffer> instanceVertexBuffer;
 static AutoPtr<UniformBuffer> skinMatrixBuffer;
+static RefPtr<TextureBuffer> skinMatrixTextureBuffer;
+static AutoPtr<VertexBuffer> skinInstanceVertexBuffer;
 static AutoPtr<UniformBuffer> perViewUniformBuffer;
 static AutoPtr<UniformBuffer> lightDataBuffer;
 static AutoPtr<Texture> clusterTexture;
 static AutoPtr<Texture> faceSelectionTexture1;
 static AutoPtr<Texture> faceSelectionTexture2;
+
+std::string ViewStats::ToString() const
+{
+    return FormatString("Opaque Draws/Inst/Tris %u/%u/%u Alpha Draws/Inst/Tris %u/%u/%u Occluder Draws/Tris %u/%u Lights %u Shadow Views/Draws/Inst/Tris %u/%u/%u/%u",
+        opaqueBatches,
+        opaqueInstances,
+        opaqueTriangles,
+        alphaBatches,
+        alphaInstances,
+        alphaTriangles,
+        occluders,
+        occluderTriangles,
+        lights,
+        visibleShadowViews,
+        shadowBatches,
+        shadowInstances,
+        shadowTriangles
+    );
+}
 
 View::View() :
     clusterFrustumsDirty(true),
@@ -132,12 +159,17 @@ View::~View()
 {
 }
 
+void View::ResetLastBounds()
+{
+    lastCombinedBounds.Undefine();
+}
+
 void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_)
 {
+    ZoneScoped;
+
     // Updates need to be started on the main thread, but they will queue threaded work
     assert(IsMainThread());
-
-    ZoneScoped;
 
     // One-time init after number of worker threads is known
     if (!batchResults.size())
@@ -155,6 +187,10 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     shadowMap = shadowMap_ && shadowMap_->IsInitialized() ? shadowMap_ : nullptr;
     occlusionBuffer = occlusionBuffer_;
 
+    // If no bounds calculated yet, use the whole octree
+    if (!lastCombinedBounds.IsDefined() && scene)
+        lastCombinedBounds.Define(scene->GetOctree()->Root()->insertBounds);
+
     for (auto it = batchResults.begin(); it != batchResults.end(); ++it)
     {
         it->Clear();
@@ -169,6 +205,7 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     lights.clear();
     shadowViews.clear();
     dirLight = nullptr;
+    memset(&stats, 0, sizeof(ViewStats));
 
     if (!scene || !camera)
         return;
@@ -215,16 +252,19 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     FinalizeLights();
     FinalizeBatches();
     Tasks::Complete();
+
+    stats.lights = (uint32_t)lights.size() + dirLight ? 1 : 0;
+    stats.visibleShadowViews = (uint32_t)shadowViews.size();
 }
 
 void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
 {
-    assert(IsMainThread());
-
     ZoneScoped;
 
     if (!shadowMap)
         return;
+
+    assert(IsMainThread());
 
     UpdatePerObjectBuffers();
 
@@ -233,19 +273,20 @@ void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
         ShadowView* view = *it;
         if (!view->render)
             continue;
+        ++stats.renderedShadowViews;
 
         // Record drawable count & render framenumber for caching
         view->lastNumDrawables = (uint32_t)view->drawables.size();
         view->lastRenderFrame = Gfx::CurrentFrame();
 
         Light* light = view->light;
-        Gfx::SetFrameBuffer(shadowMap->buffers[light->ShadowTextureIndex()]);
+        Gfx::SetFrameBuffer(&shadowMap->buffers[light->ShadowTextureIndex()]);
         Gfx::Clear(false, true, view->viewport);
         Gfx::SetViewport(view->viewport);
         Gfx::SetDepthBias(depthBiasMul * light->DepthBias(), slopeScaleBiasMul * light->SlopeScaleBias());
 
         UpdatePerViewUniforms(&view->shadowCamera, false);
-        RenderBatches(view->batchResult.opaqueBatches);
+        RenderBatches(view->batchResult.opaqueBatches, stats.shadowBatches, stats.shadowTriangles);
     }
 
     Gfx::SetDepthBias();
@@ -272,7 +313,7 @@ void View::RenderOpaque()
     UpdateLightBuffers();
     UpdatePerViewUniforms(camera, true);
     BindLightBuffers();
-    RenderBatches(finalOpaqueBatches);
+    RenderBatches(finalOpaqueBatches, stats.opaqueBatches, stats.opaqueTriangles);
 }
 
 void View::RenderAlpha()
@@ -286,7 +327,7 @@ void View::RenderAlpha()
 
     UpdatePerViewUniforms(camera, true);
     BindLightBuffers();
-    RenderBatches(finalAlphaBatches);
+    RenderBatches(finalAlphaBatches, stats.alphaBatches, stats.alphaTriangles);
 }
 
 void View::InitTasks()
@@ -332,13 +373,15 @@ void View::PrepareOcclusion()
 
     occlusionBuffer->SetView(camera);
 
-    if (!occlusionBuffer->SelectOccluders(occluders, camera, frustum, viewMask, M_MAX_UINT))
+    uint32_t triangles = stats.occluderTriangles = occlusionBuffer->SelectOccluders(occluders, camera, frustum, viewMask, M_MAX_UINT);
+    if (!triangles)
         return;
 
     occlusionBuffer->Rasterize();
 
     sortedOccluders = occlusionBuffer->SelectedOccluders();
     std::sort(sortedOccluders.begin(), sortedOccluders.end());
+    stats.occluders = (uint32_t)sortedOccluders.size();
     occlusionActive = true;
 }
 
@@ -533,18 +576,62 @@ void View::FinalizeBatches()
         lastCombinedBounds.Merge(result.combinedBounds);
     }
 
-    // Convert shadow map batch groups to instanced batches
+    // Convert shadow map batch groups to instanced batches. Only needed for views that actually render
     for (size_t i = 0; i < shadowViews.size(); ++i)
-        shadowViews[i]->batchResult.CreateGroupBatches();
+    {
+        if (shadowViews[i]->render)
+            shadowViews[i]->batchResult.CreateGroupBatches();
+    }
+
+    stats.shadowInstances = BatchResult::InstanceMatrixCount() + BatchResult::SkinInstanceCount();
 
     // Convert main view batch groups to instanced batches
     MainBatchResult::CreateCombinedGroupBatches(finalOpaqueBatches, batchResults);
 
+    stats.opaqueInstances = (BatchResult::InstanceMatrixCount() + BatchResult::SkinInstanceCount()) - stats.shadowInstances;
+
     // Reserve space for static alpha batches converted to instances
     alphaInstanceWritePos = BatchResult::AllocateInstanceMatrices(alphaInstanceMatrices);
 
+    // Reserve skin instance data for skinned alpha batches, which are rendered as single instances to retain back-to-front order
+    uint32_t alphaSkinInstances = 0;
+    for (size_t i = 0; i < batchResults.size(); ++i)
+        alphaSkinInstances += batchResults[i].alphaSkinInstances;
+    uint32_t alphaSkinInstanceWritePos = BatchResult::AllocateSkinInstances(alphaSkinInstances);
+
+    stats.alphaInstances = (BatchResult::InstanceMatrixCount() + BatchResult::SkinInstanceCount()) - stats.shadowInstances - stats.opaqueInstances;
+
+    // Reserve billboard vertices for opaque and alpha batches. They are written in sort order to allow merging adjacent billboard batches
+    uint32_t opaqueBillboardVertices = 0;
+    uint32_t alphaBillboardVertices = 0;
+    for (size_t i = 0; i < batchResults.size(); ++i)
+    {
+        opaqueBillboardVertices += batchResults[i].opaqueBillboardVertices;
+        alphaBillboardVertices += batchResults[i].alphaBillboardVertices;
+    }
+    uint32_t opaqueBillboardWritePos = BatchResult::AllocateBillboards(opaqueBillboardVertices);
+    uint32_t alphaBillboardWritePos = BatchResult::AllocateBillboards(alphaBillboardVertices);
+
     // Resize CPU buffers, setup tasks for copying data into place
     ResizePerObjectData();
+
+    // Convert the skinned alpha batches now. Their skin matrix start index is replaced with the instance data offset
+    if (alphaSkinInstances)
+    {
+        for (size_t i = 0; i < batchResults.size(); ++i)
+        {
+            std::vector<Batch>& alphaBatches = batchResults[i].alphaBatches;
+            for (auto it = alphaBatches.begin(); it != alphaBatches.end(); ++it)
+            {
+                if (it->programBits != SP_SKINNED_INSTANCED)
+                    continue;
+
+                skinInstanceData[alphaSkinInstanceWritePos] = Vector4((float)it->skinMatrixStart, 0.0f, 0.0f, 0.0f);
+                it->instanceStart = alphaSkinInstanceWritePos++;
+                it->instanceCount = 1;
+            }
+        }
+    }
 
     size_t copyDrawableDataTaskIdx = 0;
     size_t sortBatchesTaskIdx = 0;
@@ -552,8 +639,15 @@ void View::FinalizeBatches()
     for (size_t i = 0; i < shadowViews.size(); ++i)
     {
         BatchResult& batchResult = shadowViews[i]->batchResult;
-        QueueCopyDrawableDataTask(copyDrawableDataTaskIdx, batchResult);
-        QueueSortBatchesTask(sortBatchesTaskIdx, batchResult.opaqueBatches, M_MAX_UINT); // No instances to copy during sort
+        bool render = shadowViews[i]->render;
+
+        // Copy transforms task is needed for non-rendering shadow views if there are skin matrix / skin instance copy sources, which are view-global
+        if (render || batchResult.skinMatrixSources.size() || batchResult.skinInstanceSources.size())
+            QueueCopyDrawableDataTask(copyDrawableDataTaskIdx, batchResult);
+        // Sort task is only needed for shadow views that actually render
+        // In shadow views all instances are in opaque groups, so there are no instances to convert / copy during sort
+        if (render)
+            QueueSortBatchesTask(sortBatchesTaskIdx, batchResult.opaqueBatches, M_MAX_UINT); 
     }
 
     for (size_t i = 0; i < batchResults.size(); ++i)
@@ -566,8 +660,8 @@ void View::FinalizeBatches()
     for (size_t i = 0; i < batchResults.size(); ++i)
         finalAlphaBatches.insert(finalAlphaBatches.end(), batchResults[i].alphaBatches.begin(), batchResults[i].alphaBatches.end());
 
-    QueueSortBatchesTask(sortBatchesTaskIdx, finalOpaqueBatches, M_MAX_UINT, false);
-    QueueSortBatchesTask(sortBatchesTaskIdx, finalAlphaBatches, alphaInstanceWritePos, true);
+    QueueSortBatchesTask(sortBatchesTaskIdx, finalOpaqueBatches, M_MAX_UINT, false, opaqueBillboardVertices ? opaqueBillboardWritePos : M_MAX_UINT);
+    QueueSortBatchesTask(sortBatchesTaskIdx, finalAlphaBatches, alphaInstanceWritePos, true, alphaBillboardVertices ? alphaBillboardWritePos : M_MAX_UINT);
 }
 
 void View::ResizePerObjectData()
@@ -577,11 +671,13 @@ void View::ResizePerObjectData()
     instanceMatrixData.resize(BatchResult::InstanceMatrixCount());
     // Extra room in the skin matrix buffer to ensure WebGL2 does not fail draw call validation for the last model due to unbound range
     skinMatrixData.resize(BatchResult::SkinMatrixDataSize() + MAX_BONES * sizeof(Matrix3x4));
+    skinInstanceData.resize(BatchResult::SkinInstanceCount());
     billboardData.resize(BatchResult::BillboardCount());
 
     // Assume the CPU buffers will be copied into
     instanceMatrixDataDirty = instanceMatrixData.size() > 0;
-    skinMatrixDataDirty = skinMatrixData.size() > 0;
+    skinMatrixDataDirty = BatchResult::SkinMatrixDataSize() > 0;
+    skinInstanceDataDirty = skinInstanceData.size() > 0;
     billboardDataDirty = billboardData.size() > 0;
 }
 
@@ -602,14 +698,14 @@ bool View::QueueCullOctantsTask(Octant* octant, uint8_t planeMask)
 
 void View::QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result)
 {
-    if (result.groupMatrixSources.empty() && result.skinMatrixSources.empty() && result.billboardSources.empty())
+    if (result.groupMatrixSources.empty() && result.skinMatrixSources.empty() && result.skinInstanceSources.empty())
         return;
 
     CopyDrawableDataTask* task = GetFreeTask(copyDrawableDataTasks, taskIdx++);
     task->result = &result;
 
     // If not much data to copy, execute directly here
-    if ((result.totalGroupMatrices + result.skinMatrixSources.size() + result.billboardSources.size()) < MIN_COPYDRAWABLEDATA_TASK_SIZE)
+    if ((result.totalGroupMatrices + result.skinMatrixSources.size() + result.totalSkinInstances) < MIN_COPYDRAWABLEDATA_TASK_SIZE)
         task->Run(Tasks::ThreadIndex());
     else
     {
@@ -618,7 +714,7 @@ void View::QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result)
     }
 }
 
-void View::QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance)
+void View::QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance, uint32_t billboardWritePos)
 {
     if (batches.empty())
         return;
@@ -626,6 +722,7 @@ void View::QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, ui
     SortBatchesTask* task = GetFreeTask(sortBatchesTasks, taskIdx++);
     task->batches = &batches;
     task->instanceWritePos = instanceWritePos;
+    task->billboardWritePos = billboardWritePos;
     task->byDistance = byDistance;
 
     // If not many batches to sort, execute directly here
@@ -642,7 +739,7 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
 {
     if (!perViewUniformBuffer)
     {
-        perViewUniformBuffer = UniformBuffer::Allocate();
+        perViewUniformBuffer = new UniformBuffer();
         perViewUniformBuffer->Define(USAGE_DEFAULT, sizeof(PerViewUniforms));
     }
 
@@ -715,7 +812,7 @@ void View::UpdatePerObjectBuffers()
     if (instanceMatrixDataDirty)
     {
         if (!instanceVertexBuffer)
-            instanceVertexBuffer = VertexBuffer::Allocate();
+            instanceVertexBuffer = new VertexBuffer();
 
         size_t numMatrices = instanceMatrixData.size();
 
@@ -736,15 +833,46 @@ void View::UpdatePerObjectBuffers()
 
     if (skinMatrixDataDirty)
     {
-        if (!skinMatrixBuffer)
-            skinMatrixBuffer = UniformBuffer::Allocate();
+        if (BatchResult::InstancedSkinning())
+        {
+            // Texture buffer for instanced skinning: no padding needed at the end, as there is no fixed-size range binding
+            if (!skinMatrixTextureBuffer)
+                skinMatrixTextureBuffer = new TextureBuffer();
 
-        if (skinMatrixBuffer->Size() < skinMatrixData.size())
-            skinMatrixBuffer->Define(USAGE_DYNAMIC, skinMatrixData.size(), skinMatrixData.data());
-        else if (skinMatrixData.size())
-            skinMatrixBuffer->SetData(0, skinMatrixData.size(), skinMatrixData.data(), true);
+            skinMatrixTextureBuffer->SetData(skinMatrixData.data(), BatchResult::SkinMatrixDataSize());
+        }
+        else
+        {
+            if (!skinMatrixBuffer)
+                skinMatrixBuffer = new UniformBuffer();
+
+            if (skinMatrixBuffer->Size() < skinMatrixData.size())
+                skinMatrixBuffer->Define(USAGE_DYNAMIC, skinMatrixData.size(), skinMatrixData.data());
+            else if (skinMatrixData.size())
+                skinMatrixBuffer->SetData(0, skinMatrixData.size(), skinMatrixData.data(), true);
+        }
 
         skinMatrixDataDirty = false;
+    }
+
+    if (skinInstanceDataDirty)
+    {
+        if (!skinInstanceVertexBuffer)
+            skinInstanceVertexBuffer = new VertexBuffer();
+
+        size_t numInstances = skinInstanceData.size();
+
+        if (skinInstanceVertexBuffer->NumVertices() < numInstances)
+        {
+            std::vector<VertexElement> skinInstanceVertexElements {
+                VertexElement(ELEM_VECTOR4, SEM_TEXCOORD, 3)
+            };
+            skinInstanceVertexBuffer->Define(USAGE_DYNAMIC, numInstances, skinInstanceVertexElements, skinInstanceData.data());
+        }
+        else if (numInstances)
+            skinInstanceVertexBuffer->SetData(0, numInstances, skinInstanceData.data(), true);
+
+        skinInstanceDataDirty = false;
     }
 
     if (billboardDataDirty)
@@ -820,7 +948,7 @@ void View::UpdateLightBuffers()
 
     if (!lightDataBuffer)
     {
-        lightDataBuffer = UniformBuffer::Allocate();
+        lightDataBuffer = new UniformBuffer();
         lightDataBuffer->Define(USAGE_DYNAMIC, (MAX_LIGHTS + 1) * sizeof(LightData));
     }
 
@@ -850,7 +978,7 @@ void View::BindLightBuffers()
     }
 }
 
-void View::RenderBatches(const std::vector<Batch>& batches)
+void View::RenderBatches(const std::vector<Batch>& batches, uint32_t& batchCount, uint32_t& triangleCount)
 {
     ZoneScoped;
 
@@ -858,17 +986,25 @@ void View::RenderBatches(const std::vector<Batch>& batches)
     Material* lastMaterial = nullptr;
     uint32_t lastSkinMatrixStart = M_MAX_UINT;
 
-    for (auto it = batches.begin(); it != batches.end();)
+    bool skinMatrixTextureBufferBound = false;
+
+    for (auto it = batches.begin(); it != batches.end(); ++it)
     {
         Pass* pass = it->pass;
         Geometry* geometry = it->geometry;
-        bool instanced = it->programBits == SP_INSTANCED;
+        bool skinnedInstanced = it->programBits == SP_SKINNED_INSTANCED;
+        bool instanced = it->programBits == SP_INSTANCED || skinnedInstanced;
 
         ShaderProgram* program = pass->GetShaderProgram(it->programBits);
         if (!program || !program->Bind())
-        {
-            it += (instanced && it->skipInstances) ? it->instanceCount : 1;
             continue;
+
+        // The skin matrix texture buffer is shared by all skinned instanced batches of all views in the frame, so bind once
+        if (skinnedInstanced && !skinMatrixTextureBufferBound)
+        {
+            if (skinMatrixTextureBuffer)
+                skinMatrixTextureBuffer->Bind(TU_SKINMATRIXBUFFER);
+            skinMatrixTextureBufferBound = true;
         }
 
         Material* material = pass->Parent();
@@ -884,15 +1020,23 @@ void View::RenderBatches(const std::vector<Batch>& batches)
             lastPass = pass;
         }
 
-        if (it->programBits < SP_SKINNED)
+        bool billboard = it->programBits == SP_BILLBOARD;
+
+        // World matrix needed only for static batches
+        if (it->programBits == SP_STATIC)
             Gfx::SetUniform(program, U_WORLDMATRIX, *it->transform);
+        // Skin matrix uniform buffer range binding needed only for non-instanced skinned batches
         else if (it->programBits == SP_SKINNED && it->skinMatrixStart != lastSkinMatrixStart)
         {
-            // WebGL2 requires all matrices for the skinning shader to be bound, otherwise no skinned models will render
             if (it->skinMatrixSize)
                 Gfx::SetUniformBuffer(UB_OBJECTDATA, skinMatrixBuffer, it->skinMatrixStart, MAX_BONES * sizeof(Matrix3x4));
             lastSkinMatrixStart = it->skinMatrixStart;
         }
+
+        VertexBuffer* instanceVB = skinnedInstanced ? skinInstanceVertexBuffer.Get() : instanceVertexBuffer.Get();
+        // Billboard batches may be merged, so their draw range comes from the batch
+        uint32_t drawStart = billboard ? it->drawStart : geometry->drawStart;
+        uint32_t drawCount = billboard ? it->drawCount : geometry->drawCount;
 
         VertexBuffer* vb = geometry->vertexBuffer;
         vb->Bind(program->Attributes());
@@ -903,19 +1047,31 @@ void View::RenderBatches(const std::vector<Batch>& batches)
             ib->Bind();
 
             if (instanced)
-                Gfx::DrawIndexedInstanced(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount, instanceVertexBuffer, it->instanceStart, it->instanceCount);
+            {
+                Gfx::DrawIndexedInstanced(PT_TRIANGLE_LIST, drawStart, drawCount, instanceVB, it->instanceStart, it->instanceCount);
+                triangleCount += (drawCount / 3) * it->instanceCount;
+            }
             else
-                Gfx::DrawIndexed(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount);
+            {
+                Gfx::DrawIndexed(PT_TRIANGLE_LIST, drawStart, drawCount);
+                triangleCount += drawCount / 3;
+            }
         }
         else
         {
             if (instanced)
-                Gfx::DrawInstanced(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount, instanceVertexBuffer, it->instanceStart, it->instanceCount);
+            {
+                Gfx::DrawInstanced(PT_TRIANGLE_LIST, drawStart, drawCount, instanceVB, it->instanceStart, it->instanceCount);
+                triangleCount += (drawCount / 3) * it->instanceCount;
+            }
             else
-                Gfx::Draw(PT_TRIANGLE_LIST, geometry->drawStart, geometry->drawCount);
+            {
+                Gfx::Draw(PT_TRIANGLE_LIST, drawStart, drawCount);
+                triangleCount += drawCount / 3;
+            }
         }
 
-        it += (instanced && it->skipInstances) ? it->instanceCount : 1;
+        ++batchCount;
     }
 }
 
@@ -1042,15 +1198,19 @@ void CopyDrawableDataTask::Run(uint32_t /*threadIndex*/)
     for (auto it = result->skinMatrixSources.begin(); it != result->skinMatrixSources.end(); ++it)
         memcpy(skinMatrixData.data() + it->destOffset, it->matrices, it->byteSize);
 
-    for (auto it = result->billboardSources.begin(); it != result->billboardSources.end(); ++it)
-        memcpy((void*)(billboardData.data() + it->destOffset), it->vertexData, it->count * sizeof(BillboardVertex));
+    for (auto it = result->skinInstanceSources.begin(); it != result->skinInstanceSources.end(); ++it)
+    {
+        Vector4* dest = &skinInstanceData[it->destOffset];
+        for (size_t i = 0; i < it->count; ++i)
+            dest[i] = Vector4((float)it->skinStarts[i], 0.0f, 0.0f, 0.0f);
+    }
 }
 
 void SortBatchesTask::Run(uint32_t /*threadIndex*/)
 {
     ZoneScopedN("SortBatchesTask");
 
-    Batch::Sort(*batches, byDistance, instanceMatrixData.data(), instanceWritePos);
+    Batch::Sort(*batches, byDistance, instanceMatrixData.data(), instanceWritePos, billboardData.data(), billboardWritePos);
 }
 
 template <class T> void CullLightToGrid(uint32_t x, uint32_t y, uint32_t z, ClusterCullData* cullData, uint8_t* clusterData, Light* light, uint8_t lightId, const T& lightVolume, const Matrix3x4& cameraView)

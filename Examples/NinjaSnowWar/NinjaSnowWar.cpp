@@ -30,6 +30,7 @@
 #include "Render/Material.h"
 #include "Render/Model.h"
 #include "Render/OcclusionBuffer.h"
+#include "Render/ShadowMap.h"
 #include "Render/StaticModel.h"
 #include "Render/View.h"
 #include "Resource/Cache.h"
@@ -98,11 +99,10 @@ public:
         Cache::AddSearchDir(FS::ExecutableDir() + "Data/NinjaSnowWar");
         Audio::Init();
         Audio::SetDefaultAttenuation(2.0f, FLT_MAX, 0.33f);
+        Input::SetMouseRelative(true);
 
         scene = Scene::Allocate();
         shadowMap.Init(1024, 1024, FMT_D16);
-
-        Input::SetMouseRelative(true);
 
         sightTexture = Cache::Load<Texture>("Sight.png");
         healthBarBorderTexture = Cache::Load<Texture>("HealthBarBorder.png");

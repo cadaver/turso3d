@@ -68,15 +68,9 @@ bool IsInsideShadowRect(vec4 shadowPos, vec4 rect)
     return all(greaterThanEqual(shadowPos.xy, rect.xy)) && all(lessThanEqual(shadowPos.xy, rect.zw)) && shadowPos.z <= 1.0;
 }
 
-void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+// Return the directional light shadow factor for a world position (w = depth)
+float GetDirLightShadow(vec4 worldPos)
 {
-    vec3 lightDir = dirLightDirection;
-    vec4 lightColor = dirLightColor;
-
-    float NdotL = dot(normal, lightDir);
-    if (NdotL <= 0.0)
-        return;
-
     vec4 shadowFade = dirLightShadowFade;
     vec4 shadowParameters = dirLightShadowParameters;
 
@@ -95,9 +89,23 @@ void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSp
         if (inside)
         {
             float fade = shadowParameters.z + clamp((worldPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
-            NdotL *= clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
+            return clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
         }
     }
+
+    return 1.0;
+}
+
+void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+{
+    vec3 lightDir = dirLightDirection;
+    vec4 lightColor = dirLightColor;
+
+    float NdotL = dot(normal, lightDir);
+    if (NdotL <= 0.0)
+        return;
+
+    NdotL *= GetDirLightShadow(worldPos);
 
     diffuseLight += NdotL * lightColor.rgb * matDiffColor.rgb;
 
@@ -126,20 +134,19 @@ vec4 GetPointShadowPos(uint index, vec3 lightVec)
     return vec4(coords * pointParameters.xy + pointParameters.zw, q + r / depth, 1.0);
 }
 
-void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+// Return the attenuation of a point or spot light, including spot cone and shadow, and the direction to the light. Zero if the light does not reach or faces away
+float GetLightAttenuation(uint index, vec4 worldPos, vec3 normal, out vec3 lightDir)
 {
     vec3 lightPosition = lights[index].position.xyz;
     vec4 lightAttenuation = lights[index].attenuation;
-    vec4 lightColor = lights[index].color;
 
     vec3 lightVec = lightPosition - worldPos.xyz;
     vec3 scaledLightVec = lightVec * lightAttenuation.x;
-    vec3 lightDir = normalize(lightVec);
+    lightDir = normalize(lightVec);
     float atten = 1.0 - dot(scaledLightVec, scaledLightVec);
-    float NdotL = dot(normal, lightDir);
 
-    if (atten <= 0.0 || NdotL <= 0.0)
-        return;
+    if (atten <= 0.0 || dot(normal, lightDir) <= 0.0)
+        return 0.0;
 
     vec4 shadowParameters = lights[index].shadowParameters;
 
@@ -149,7 +156,7 @@ void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, v
         float spotEffect = dot(lightDir, lightSpotDirection);
         float spotAtten = (spotEffect - lightAttenuation.y) * lightAttenuation.z;
         if (spotAtten <= 0.0)
-            return;
+            return 0.0;
 
         atten *= spotAtten;
 
@@ -159,9 +166,22 @@ void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, v
     else if (shadowParameters.z < 1.0)
         atten *= clamp(shadowParameters.z + SampleShadowMap(shadowTex9, GetPointShadowPos(index, lightVec), shadowParameters), 0.0, 1.0);
 
+    return atten;
+}
+
+void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+{
+    vec3 lightDir;
+    float atten = GetLightAttenuation(index, worldPos, normal, lightDir);
+    if (atten <= 0.0)
+        return;
+
+    vec4 lightColor = lights[index].color;
+    float NdotL = dot(normal, lightDir);
+
     diffuseLight += atten * NdotL * lightColor.rgb * matDiffColor.rgb;
 
-    if (atten > 0.0 && lightColor.a > 0.0)
+    if (lightColor.a > 0.0)
     {
         vec3 eyeVec = GetCameraWorldPos() - worldPos.xyz;
         vec3 halfVec = normalize(normalize(eyeVec) + lightDir);

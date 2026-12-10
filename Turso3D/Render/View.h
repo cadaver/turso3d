@@ -22,6 +22,7 @@ struct Geometry;
 struct LightData;
 struct Octant;
 struct ProcessDrawablesTask;
+struct ShadowMap;
 struct ShadowView;
 struct SortBatchesTask;
 
@@ -36,6 +37,8 @@ static const uint32_t TU_SHADOWATLAS = 9;
 static const uint32_t TU_FACESELECTION1 = 10;
 static const uint32_t TU_FACESELECTION2 = 11;
 static const uint32_t TU_LIGHTCLUSTERDATA = 12;
+/// Texture buffer of skin matrices for instanced skinning. Must match the number postfix of the sampler in Transform.glsl.
+static const uint32_t TU_SKINMATRIXBUFFER = 13;
 
 static const uint32_t MAX_DRAWABLE_BATCH_OCTANTS = 16;
 
@@ -61,6 +64,27 @@ struct ClusterCullData
     float distances[16];
 };
 
+/// %Scene rendering stats.
+struct ViewStats
+{
+    std::string ToString() const;
+
+    uint32_t opaqueBatches;
+    uint32_t alphaBatches;
+    uint32_t shadowBatches;
+    uint32_t opaqueInstances;
+    uint32_t alphaInstances;
+    uint32_t shadowInstances;
+    uint32_t opaqueTriangles;
+    uint32_t alphaTriangles;
+    uint32_t shadowTriangles;
+    uint32_t occluders;
+    uint32_t occluderTriangles;
+    uint32_t lights;
+    uint32_t visibleShadowViews;
+    uint32_t renderedShadowViews;
+};
+
 /// %Scene rendering view. Records draw calls from visible drawables from a camera viewpoint and renders them.
 class View
 {
@@ -74,6 +98,8 @@ public:
     View();
     ~View();
 
+    /// Reset view for new scene to prevent incorrect directional light shadow focusing for 1 frame.
+    void ResetLastBounds();
     /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer. Updates the scene's octree first.
     void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr);
     /// Upload per-object data and render shadowcasters. Shadow views that have stayed static from last frame are skipped. Re-bind your main framebuffer afterward.
@@ -84,6 +110,8 @@ public:
     void RenderOpaque();
     /// Render transparent batches separately.
     void RenderAlpha();
+    /// Return the render stats after rendering.
+    const ViewStats& Stats() const { return stats; }
 
     Scene* GetScene() const { return scene; }
     Camera* GetCamera() const { return camera; }
@@ -104,12 +132,12 @@ private:
     void ResizePerObjectData();
     bool QueueCullOctantsTask(Octant* octant, uint8_t planeMask);
     void QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result);
-    void QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance = false);
+    void QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance = false, uint32_t billboardWritePos = M_MAX_UINT);
     void UpdatePerViewUniforms(Camera* camera, bool isMainView);
     void UpdatePerObjectBuffers();
     void UpdateLightBuffers();
     void BindLightBuffers();
-    void RenderBatches(const std::vector<Batch>& batches);
+    void RenderBatches(const std::vector<Batch>& batches, uint32_t& batchCount, uint32_t& triangleCount);
     void DefineClusterFrustums();
     void DefineFaceSelectionTextures();
 
@@ -136,6 +164,7 @@ private:
     std::vector<MainBatchResult> batchResults;
     std::vector<Batch> finalOpaqueBatches;
     std::vector<Batch> finalAlphaBatches;
+    ViewStats stats;
 
     Light* dirLight;
     std::vector<Light*> lights;

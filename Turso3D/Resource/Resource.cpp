@@ -3,6 +3,12 @@
 #include "Resource.h"
 #include "../IO/Log.h"
 
+bool Resource::Load(Stream&)
+{
+    LOGERROR("Load not implemented for " + TypeName());
+    return false;
+}
+
 bool Resource::Save(Stream&)
 {
     LOGERROR("Save not supported for " + TypeName());

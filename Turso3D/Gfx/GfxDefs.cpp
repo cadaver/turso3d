@@ -1,6 +1,6 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
-#include "GfxDefs.h"
+#include "Gfx.h"
 #include "../Math/Matrix3x4.h"
 
 const uint32_t elementSizes[] =
@@ -67,3 +67,20 @@ const char* compareModeNames[] =
 };
 
 uint32_t uniformOffsetAlignment = 0;
+
+GfxDataTarget::GfxDataTarget() :
+    numPendingData(0)
+{
+}
+
+GfxDataTarget::~GfxDataTarget()
+{
+    if (numPendingData.load())
+        Gfx::RemoveQueuedData(this);
+}
+
+void GfxDataTarget::QueueData(QueuedGfxData& data)
+{
+    data.target = this;
+    Gfx::QueueData(data);
+}

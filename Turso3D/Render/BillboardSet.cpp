@@ -3,6 +3,7 @@
 #include "Batch.h"
 #include "BillboardSet.h"
 #include "Camera.h"
+#include "Geometry.h"
 #include "Material.h"
 #include "Octree.h"
 #include "../Gfx/Gfx.h"
@@ -249,9 +250,6 @@ void BillboardSet::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resu
 
     SetDrawableBit(DB_HASNEWDATA, false);
 
-    geometry.drawCount = numVertices / 4 * 6;
-    geometry.drawStart = result.AddBillboards(vertexData.data(), numVertices) / 4 * 6;
-
     result.combinedBounds.Merge(worldBounds);
 
     // Mark visible (as a point) even if zero vertices, so that ParticleEmitter can make the initial update when its UpdateInvisible() is false
@@ -263,15 +261,17 @@ void BillboardSet::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resu
     Batch batch;
     batch.programBits = SP_BILLBOARD;
     batch.geometry = &geometry;
-    batch.transform = IsWorldSpace() ? &Matrix3x4::IDENTITY : &scene->worldTransforms[id];
+    // The vertices are written in world space during sorting, which also decides the draw range. Adjacent batches with the same material get merged
+    batch.billboardSet = this;
 
     Material* material = batches[0].material;
     Pass* opaquePass = material->GetPass(PASS_OPAQUE);
     if (opaquePass)
     {
         batch.pass = opaquePass;
-        batch.distance = distance;
+        batch.CalculateSortKey(material->SortGroup(), distance / camera->FarClip());
         result.AddOpaqueBatch(batch);
+        result.opaqueBillboardVertices += numVertices;
     }
     else
     {
@@ -281,18 +281,43 @@ void BillboardSet::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resu
             batch.pass = alphaPass;
             batch.distance = distance;
             result.AddAlphaBatch(batch);
+            result.alphaBillboardVertices += numVertices;
+        }
+    } 
+}
+
+uint32_t BillboardSet::WriteVertices(BillboardVertex* dest) const
+{
+    if (IsWorldSpace())
+        memcpy((void*)dest, vertexData.data(), numVertices * sizeof(BillboardVertex));
+    else
+    {
+        // The billboard size and rotation are applied in view space by the shader, so only the position is transformed, same as when the world transform was applied by the shader
+        const Matrix3x4& worldTransform = scene->worldTransforms[id];
+        const BillboardVertex* src = vertexData.data();
+
+        for (uint32_t i = 0; i < numVertices; i += 4)
+        {
+            Vector3 worldPosition = worldTransform * src[i].position;
+            for (uint32_t j = 0; j < 4; ++j)
+            {
+                dest[i + j] = src[i + j];
+                dest[i + j].position = worldPosition;
+            }
         }
     }
+
+    return numVertices;
 }
 
 VertexBuffer* BillboardSet::GetVertexBuffer()
 {
-    return vertexBuffer ? vertexBuffer : vertexBuffer = VertexBuffer::Allocate();
+    return vertexBuffer ? vertexBuffer : vertexBuffer = new VertexBuffer();
 }
 
 IndexBuffer* BillboardSet::GetIndexBuffer()
 {
-    return indexBuffer ? indexBuffer : indexBuffer = IndexBuffer::Allocate();
+    return indexBuffer ? indexBuffer : indexBuffer = new IndexBuffer();
 }
 
 void BillboardSet::SetMaterialAttr(const ResourceRef& value)

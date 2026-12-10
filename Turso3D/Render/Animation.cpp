@@ -1,8 +1,10 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
+#include "Animation.h"
+#include "Urho3DLoader.h"
+#include "../Base/ThreadSafeAllocator.h"
 #include "../IO/Log.h"
 #include "../IO/Stream.h"
-#include "Animation.h"
 
 #include <tracy/Tracy.hpp>
 
@@ -36,48 +38,72 @@ Animation::~Animation()
 
 void Animation::Register()
 {
-    RegisterType<Animation>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<Animation>());
 }
 
-bool Animation::Load(Stream& source)
+bool Animation::Load(Stream& src)
 {
     ZoneScoped;
 
-    /// \todo Develop own format for Turso3D
-    if (source.ReadFileID() != "UANI")
-    {
-        LOGERROR(source.Name() + " is not a valid animation file");
+    std::string fileId = src.ReadFileID();
+    if (fileId == "UANI")
+        return LoadUrho3DAnimation(*this, src);
+    if (fileId != "TANI")
         return false;
-    }
+    
+    name = src.Read<std::string>();
+    length = src.Read<float>();
+    RemoveAllTracks();
 
-    // Read name and length
-    animationName = source.ReadStringLegacy();
-    animationNameHash = animationName;
-    length = source.Read<float>();
-    tracks.clear();
-
-    size_t numTracks = source.Read<unsigned>();
+    size_t numTracks = src.ReadVLE();
 
     // Read tracks
     for (size_t i = 0; i < numTracks; ++i)
     {
-        AnimationTrack* newTrack = CreateTrack(source.ReadStringLegacy());
-        newTrack->channelMask = source.Read<uint8_t>();
-
-        size_t numKeyFrames = source.Read<uint32_t>();
-        newTrack->keyFrames.resize(numKeyFrames);
+        AnimationTrack* newTrack = CreateTrack(src.Read<std::string>());
+        newTrack->channelMask = src.Read<uint8_t>();
+        newTrack->keyFrames.resize(src.ReadVLE());
 
         // Read keyframes of the track
-        for (size_t j = 0; j < numKeyFrames; ++j)
+        for (auto kIt = newTrack->keyFrames.begin(); kIt != newTrack->keyFrames.end(); ++kIt)
         {
-            AnimationKeyFrame& newKeyFrame = newTrack->keyFrames[j];
-            newKeyFrame.time = source.Read<float>();
+            kIt->time = src.Read<float>();
             if (newTrack->channelMask & CHANNEL_POSITION)
-                newKeyFrame.position = source.Read<Vector3>();
+                kIt->position = src.Read<Vector3>();
             if (newTrack->channelMask & CHANNEL_ROTATION)
-                newKeyFrame.rotation = source.Read<Quaternion>();
+                kIt->rotation = src.Read<Quaternion>();
             if (newTrack->channelMask & CHANNEL_SCALE)
-                newKeyFrame.scale = source.Read<Vector3>();
+                kIt->scale = src.Read<Vector3>();
+        }
+    }
+
+    return true;
+}
+
+bool Animation::Save(Stream& dest)
+{
+    dest.WriteFileID("TANI");
+    dest.Write(animationName);
+    dest.Write(length);
+    dest.WriteVLE((uint32_t)tracks.size());
+
+    for (auto it = tracks.begin(); it != tracks.end(); ++it)
+    {
+        const AnimationTrack& track = it->second;
+        dest.Write(track.name);
+        dest.Write(track.channelMask);
+        size_t numKeyFrames = track.keyFrames.size();
+        dest.WriteVLE((uint32_t)numKeyFrames);
+  
+        for (auto kIt = track.keyFrames.begin(); kIt != track.keyFrames.end(); ++kIt)
+        {
+            dest.Write(kIt->time);
+            if (track.channelMask & CHANNEL_POSITION)
+                dest.Write(kIt->position);
+            if (track.channelMask & CHANNEL_ROTATION)
+                dest.Write(kIt->rotation);
+            if (track.channelMask & CHANNEL_SCALE)
+                dest.Write(kIt->scale);
         }
     }
 
@@ -87,7 +113,6 @@ bool Animation::Load(Stream& source)
 void Animation::SetAnimationName(const std::string& name_)
 {
     animationName = name_;
-    animationNameHash = StringHash(name_);
 }
 
 void Animation::SetLength(float length_)

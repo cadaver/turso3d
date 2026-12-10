@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <type_traits>
+#include <utility>
 
 /// Pointer that takes ownership of an object and frees it when the pointer goes out of scope. Objects derived from Object are freed through their allocator, others with delete.
 template <class T> class AutoPtr
@@ -22,6 +23,12 @@ public:
         const_cast<AutoPtr<T>&>(ptr_).ptr = nullptr;
     }
 
+    AutoPtr(AutoPtr<T>&& ptr_) noexcept :
+        ptr(ptr_.ptr)
+    {
+        ptr_.ptr = nullptr;
+    }
+
     AutoPtr(T* ptr_) :
        ptr(ptr_)
     {
@@ -35,11 +42,20 @@ public:
     /// Transfer ownership from another pointer, which becomes null.
     AutoPtr<T>& operator = (const AutoPtr<T>& rhs)
     {
-        if (ptr != rhs.ptr)
-            Free(typename std::is_base_of<Object, T>::type());
+        return *this = std::move(const_cast<AutoPtr<T>&>(rhs));
+    }
 
-        ptr = rhs.ptr;
-        const_cast<AutoPtr<T>&>(rhs).ptr = nullptr;
+    /// Transfer ownership from another pointer, which becomes null.
+    AutoPtr<T>& operator = (AutoPtr<T>&& rhs) noexcept
+    {
+        if (this != &rhs)
+        {
+            if (ptr != rhs.ptr)
+                Free(typename std::is_base_of<Object, T>::type());
+
+            ptr = rhs.ptr;
+            rhs.ptr = nullptr;
+        }
         return *this;
     }
 
@@ -107,6 +123,12 @@ public:
         const_cast<AutoArrayPtr<T>&>(ptr).array = nullptr;
     }
 
+    AutoArrayPtr(AutoArrayPtr<T>&& ptr) noexcept :
+        array(ptr.array)
+    {
+        ptr.array = nullptr;
+    }
+
     AutoArrayPtr(T* array_) :
        array(array_)
     {
@@ -118,13 +140,22 @@ public:
     }
 
     /// Transfer ownership from another array pointer, which becomes null.
-    AutoArrayPtr<T>& operator = (AutoArrayPtr<T>& rhs)
+    AutoArrayPtr<T>& operator = (const AutoArrayPtr<T>& rhs)
     {
-        if (array != rhs.array)
-            delete[] array;
+        return *this = std::move(const_cast<AutoArrayPtr<T>&>(rhs));
+    }
 
-        array = rhs.array;
-        rhs.array = nullptr;
+    /// Transfer ownership from another array pointer, which becomes null.
+    AutoArrayPtr<T>& operator = (AutoArrayPtr<T>&& rhs) noexcept
+    {
+        if (this != &rhs)
+        {
+            if (array != rhs.array)
+                delete[] array;
+
+            array = rhs.array;
+            rhs.array = nullptr;
+        }
         return *this;
     }
 

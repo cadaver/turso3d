@@ -5,6 +5,8 @@
 #include "Attribute.h"
 #include "../Base/Object.h"
 
+#include <map>
+
 class Serializable;
 
 /// Map from object ids stored in serialized data to the objects created on load, for resolving object references.

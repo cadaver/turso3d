@@ -9,6 +9,7 @@ class Material;
 class Model;
 
 static const uint16_t DB_HASLODLEVELS = 0x4;
+static const uint16_t DB_INSTANCED = 0x8;
 
 /// Renders a non-animating model with possible LOD transitions.
 class StaticModel : public Drawable
@@ -21,6 +22,8 @@ public:
 
     static void Register();
 
+    /// Set instancing enabled. On by default. Disable to use the non-instanced shader and skip group batch processing, which can increase performance when there are many unique models in view.
+    void SetInstanced(bool enable);
     /// Set model. Existing materials are preserved for the geometries that remain.
     virtual void SetModel(Model* model);
     /// Set material for all geometries. Null uses the default material.
@@ -30,12 +33,14 @@ public:
     /// Set a simplified model to rasterize as an occluder instead of the render model's lowest LOD. Should be closed, lie inside the render model, and use the same local space. Needs CPU-side geometry data.
     void SetOccluderModel(Model* model);
 
+    bool IsInstanced() const { return drawableBits & DB_INSTANCED; }
     Model* GetModel() const;
     Model* GetOccluderModel() const;
 
+
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& dest, Camera* camera) override;
-    void PrepareShadowRender(uint32_t threadIndex, BatchResult& dest, Camera* camera) override;
+    void PrepareShadowRender(uint32_t threadIndex, BatchResult& dest, Camera* camera, Camera* shadowCamera) override;
     uint32_t AddOccluderBatches(std::vector<OccluderBatch>& dest) const override;
     void Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance) const override;
 

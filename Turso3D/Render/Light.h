@@ -16,9 +16,6 @@ class Texture;
 struct CollectShadowBatchesTask;
 struct ProcessDirLightCastersTask;
 
-static const uint32_t SM_CASCADE = 0;
-static const uint32_t SM_ATLAS = 1;
-
 enum LightType
 {
     LIGHT_DIRECTIONAL = 0,
@@ -60,28 +57,6 @@ struct ShadowView
     std::vector<Drawable*> drawables;
     BatchResult batchResult;
     bool render;
-};
-
-/// Shadow texture collection (one for directional light, another for the rest). Supply to View::Update() to enable shadow rendering.
-class ShadowMap
-{
-public:
-    ShadowMap();
-    ~ShadowMap();
-
-    /// Initialize with directional cascade size and atlas size for the rest of the shadowed lights. Format should be a depth format.
-    void Init(int cascadeSize, int atlasSize, TextureFormat format);
-    /// Clear the atlas allocations. Called by View each frame before shadow allocation.
-    void Reset();
-    /// Render a debug view of the shadow textures to a viewport in the current framebuffer. The viewport's width should be 3x the height (2 cascades, 1 atlas.)
-    void RenderDebug(const IntRect& viewport);
-
-    bool IsInitialized() const;
-
-    AutoPtr<FrameBuffer> buffers[2];
-    AutoPtr<Texture> textures[2];
-    AreaAllocator allocators[2];
-    RefPtr<ShaderProgram> debugProgram;
 };
 
 /// %Light drawable, can be a directional, point or spot light and optionally render shadows.
@@ -166,7 +141,7 @@ public:
     /// Return point light range sphere in world space.
     Sphere WorldSphere() const;
     /// Return which ShadowMap texture the light renders to.
-    uint32_t ShadowTextureIndex() const { return lightType == LIGHT_DIRECTIONAL ? SM_CASCADE : SM_ATLAS; }
+    uint32_t ShadowTextureIndex() const;
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& result, Camera* camera) override;

@@ -77,11 +77,6 @@ ShaderProgram::~ShaderProgram()
         FreeGPU();
 }
 
-void ShaderProgram::Register()
-{
-    RegisterType<ShaderProgram>();
-}
-
 bool ShaderProgram::Define(const std::string& sourceCode, const std::string& shaderName_, const std::string& vsDefines, const std::string& fsDefines)
 {
     shaderName = vsDefines.length() ? (shaderName_ + " " + vsDefines + " " + fsDefines) : (shaderName_ + " " + fsDefines);

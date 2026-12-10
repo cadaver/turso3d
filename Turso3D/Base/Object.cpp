@@ -35,7 +35,7 @@ Object* Object::Allocate(uint32_t typeId)
 
         if (errorLogged.find(typeId) == errorLogged.end())
         {
-            LOGERRORF("Cannot allocate unregistered object type %u", typeId);
+            LOGERRORF("Could not allocate unregistered object type %u", typeId);
             errorLogged.insert(typeId);
         }
         return nullptr;

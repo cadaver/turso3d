@@ -3,6 +3,7 @@
 #include "GLHeaders.h"
 #include "Gfx.h"
 #include "UniformBuffer.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 
 #include <set>
@@ -13,8 +14,7 @@ static UniformBuffer* boundUniformBuffers[MAX_CONSTANT_BUFFER_SLOTS];
 UniformBuffer::UniformBuffer() :
     buffer(0),
     usage(USAGE_DEFAULT),
-    size(0),
-    pendingData(nullptr)
+    size(0)
 {
 }
 
@@ -25,16 +25,12 @@ UniformBuffer::~UniformBuffer()
         FreeGPU();
 }
 
-void UniformBuffer::Register()
-{
-    RegisterType<UniformBuffer>();
-}
-
 bool UniformBuffer::Define(ResourceUsage usage_, size_t numBytes, const void* data)
 {
     ZoneScoped;
 
     assert(Gfx::IsInitialized());
+    assert(IsMainThread());
 
     if (!numBytes)
     {
@@ -44,13 +40,16 @@ bool UniformBuffer::Define(ResourceUsage usage_, size_t numBytes, const void* da
 
     size = numBytes;
     usage = usage_;
-    pendingData = nullptr;
 
     return Create(data);
 }
 
 bool UniformBuffer::SetData(size_t offset, size_t numBytes, const void* data, bool discard)
 {
+    ZoneScoped;
+
+    assert(IsMainThread());
+
     if (!numBytes)
         return true;
 
@@ -80,7 +79,6 @@ bool UniformBuffer::SetData(size_t offset, size_t numBytes, const void* data, bo
         }
     }
 
-    pendingData = nullptr;
     return true;
 }
 
@@ -88,9 +86,6 @@ void UniformBuffer::Bind(uint8_t slot)
 {
     if (!buffer)
         return;
-
-    if (pendingData)
-        SetData(0, pendingDataSize, pendingData, true);
 
     if (boundUniformBuffers[slot] == this)
         return;
@@ -103,9 +98,6 @@ void UniformBuffer::Bind(uint8_t slot, size_t offset, size_t numBytes)
 {
     if (!buffer)
         return;
-
-    if (pendingData)
-        SetData(0, pendingDataSize, pendingData, true);
 
     if (offset % uniformOffsetAlignment)
     {
@@ -127,6 +119,8 @@ void UniformBuffer::FreeGPU()
 {
     if (buffer)
     {
+        assert(IsMainThread());
+
         glDeleteBuffers(1, &buffer);
         buffer = 0;
         size = 0;

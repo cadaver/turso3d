@@ -2,6 +2,8 @@
 
 #include "Shader.h"
 #include "ShaderProgram.h"
+#include "../Base/ThreadSafeAllocator.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/FS.h"
 #include "../IO/Log.h"
 #include "../Resource/Cache.h"
@@ -18,13 +20,13 @@ Shader::~Shader()
 
 void Shader::Register()
 {
-    RegisterType<Shader>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<Shader>());
 }
 
-bool Shader::Load(Stream& source)
+bool Shader::Load(Stream& src)
 {
     sourceCode.clear();
-    ProcessIncludes(sourceCode, source);
+    ProcessIncludes(sourceCode, src);
     programs.clear();
     return true;
 }
@@ -37,6 +39,8 @@ void Shader::Define(const std::string& code)
 
 ShaderProgram* Shader::CreateProgram(const std::string& vsDefinesIn, const std::string& fsDefinesIn)
 {
+    assert(IsMainThread());
+
     auto hashPair = std::make_pair(StringHash(vsDefinesIn), StringHash(fsDefinesIn));
 
     auto it = programs.find(hashPair);
@@ -51,7 +55,7 @@ ShaderProgram* Shader::CreateProgram(const std::string& vsDefinesIn, const std::
     if (it != programs.end())
         return it->second;
 
-    ShaderProgram* newVariation = ShaderProgram::Allocate();
+    ShaderProgram* newVariation = new ShaderProgram();
     newVariation->Define(sourceCode, Name(), vsDefines, fsDefines);
     programs[hashPair] = newVariation;
     programs[normalizedHashPair] = newVariation;
@@ -98,15 +102,15 @@ std::string Shader::NormalizeDefines(const std::string& defines)
     return ret;
 }
 
-bool Shader::ProcessIncludes(std::string& code, Stream& source)
+bool Shader::ProcessIncludes(std::string& code, Stream& src)
 {
-    while (!source.IsEof())
+    while (!src.IsEof())
     {
-        std::string line = source.ReadLine();
+        std::string line = src.ReadLine();
 
         if (StartsWith(line, "#include"))
         {
-            std::string includeFileName = Trim(FS::Path(source.Name()) + Replace(line.substr(9), "\"", ""));
+            std::string includeFileName = Trim(FS::Path(src.Name()) + Replace(line.substr(9), "\"", ""));
             AutoPtr<Stream> includeStream = Cache::Open(includeFileName);
             if (!includeStream)
                 return false;

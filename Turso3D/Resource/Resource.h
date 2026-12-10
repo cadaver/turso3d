@@ -10,9 +10,11 @@ class Stream;
 /// Base class for resources (textures, audio, JSON data etc.) that can loaded via the Cache subsystem for access by scene objects.
 class Resource : public RefCountedObject, public WeakRefCounted
 {
+    OBJECT(TYPEID_RESOURCE, Resource);
+
 public:
-    /// Load from a stream. Return true on success.
-    virtual bool Load(Stream& src) = 0;
+    /// Load from a stream. Return true on success. Resource load operations should be threadsafe.
+    virtual bool Load(Stream& src);
     /// Save to a stream. Return true on success. Default implementation is not supported and returns false.
     virtual bool Save(Stream& dest);
 

@@ -4,7 +4,7 @@
 
 #include "Vector3.h"
 
-/// 4-dimensional vector.
+/// Four-dimensional vector.
 struct Vector4
 {
     float x;

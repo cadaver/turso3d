@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include "../IO/JSONValue.h"
 #include "../Math/Color.h"
 #include "../Math/IntRect.h"
 #include "../Math/Matrix3x4.h"
@@ -27,7 +26,7 @@ enum FullScreenMode
     MAX_FULLSCREEN_MODES
 };
 
-/// Low-level graphics API subsystem and application window.
+/// Low-level graphics API subsystem and application window. Not threadsafe, except where stated otherwise.
 namespace Gfx
 {
     /// Open application window and initialize the OpenGL context. Check success before proceeding with running the application or creating GPU objects. On success Input and UI subsystems will be initialized.
@@ -42,8 +41,15 @@ namespace Gfx
     /// Set full screen mode, keeping the current size.
     void SetFullScreen(FullScreenMode mode);
     void SetVSync(bool enable);
-    /// Swap buffers to present the frame, wait for remaining worker thread tasks to complete, and increment the frame number.
+    /// Swap buffers to present the frame, wait for remaining worker thread tasks to complete, and increment the frame number. Also flushes queued GPU data and threaded log messages.
     void Present();
+
+    /// Queue a main thread data copy operation. Will be executed at the next Present() or earlier if requested. Threadsafe.
+    void QueueData(const QueuedGfxData& data);
+    /// Remove an object's data copy operations in case the object is deleted early. Threadsafe.
+    void RemoveQueuedData(GfxDataTarget* source);
+    /// Execute a specific object's data copy operations now. Safe only from the main thread.
+    void FlushQueuedData(GfxDataTarget* source);
 
     /// Set framebuffer to render to. Null renders to the window backbuffer.
     void SetFrameBuffer(FrameBuffer* buffer);
@@ -88,9 +94,9 @@ namespace Gfx
     void Draw(PrimitiveType type, uint32_t drawStart, uint32_t drawCount);
     /// Draw indexed geometry from the bound vertex and index buffers. Draw start is an index offset.
     void DrawIndexed(PrimitiveType type, size_t drawStart, uint32_t drawCount);
-    /// Draw non-indexed instanced geometry. The instance vertex buffer contains a world transform (Matrix3x4) per instance, which is bound to texcoord attributes 3-5.
+    /// Draw non-indexed instanced geometry. The instance vertex buffer contains 1-3 Vector4s per instance (e.g. a Matrix3x4 world transform), which are bound to texcoord attributes 3-5.
     void DrawInstanced(PrimitiveType type, uint32_t drawStart, uint32_t drawCount, VertexBuffer* instanceVertexBuffer, size_t instanceStart, uint32_t instanceCount);
-    /// Draw indexed instanced geometry. The instance vertex buffer contains a world transform (Matrix3x4) per instance, which is bound to texcoord attributes 3-5.
+    /// Draw indexed instanced geometry. The instance vertex buffer contains 1-3 Vector4s per instance (e.g. a Matrix3x4 world transform), which are bound to texcoord attributes 3-5.
     void DrawIndexedInstanced(PrimitiveType type, size_t drawStart, uint32_t drawCount, VertexBuffer* instanceVertexBuffer, size_t instanceStart, uint32_t instanceCount);
     /// Draw a quad covering the whole viewport, with position and texcoord attributes, for postprocessing.
     void DrawQuad();

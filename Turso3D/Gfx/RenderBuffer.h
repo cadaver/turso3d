@@ -3,19 +3,15 @@
 #pragma once
 
 #include "GfxDefs.h"
-#include "../Base/Object.h"
+#include "../Base/RefPtr.h"
 #include "../Math/IntVector2.h"
 
 /// GPU render buffer that can be rendered to when attached to a framebuffer, but can not be sampled in shaders.
-class RenderBuffer : public RefCountedObject
+class RenderBuffer : public RefCounted
 {
-    OBJECT(TYPEID_RENDERBUFFER, RenderBuffer);
-
 public:
     RenderBuffer();
     ~RenderBuffer();
-
-    static void Register();
 
     bool Define(const IntVector2& size, TextureFormat format, int multisample = 1);
     void FreeGPU();

@@ -19,11 +19,11 @@ public:
 
     static void Register();
 
-    bool Load(Stream& source) override;
+    bool Load(Stream& src) override;
 
     /// Set source code directly. Clears cached programs.
     void Define(const std::string& code);
-    /// Create program or return cached one, if already created with same defines. Defines are space-separated, optionally with values as NAME=VALUE. Defines not referenced in the source are ignored, to avoid creating redundant programs.
+    /// Create program or return cached one, if already created with same defines. Defines are space-separated, optionally with values as NAME=VALUE. Defines not referenced in the source are ignored to avoid redundant programs. Not threadsafe.
     ShaderProgram* CreateProgram(const std::string& vsDefines = JSONValue::emptyString, const std::string& fsDefines = JSONValue::emptyString);
 
     const std::string& SourceCode() const { return sourceCode; }

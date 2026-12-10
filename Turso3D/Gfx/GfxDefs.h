@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include "../Base/AutoPtr.h"
+
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -12,12 +15,20 @@ static const uint8_t MAX_CONSTANT_BUFFER_SLOTS = 8;
 static const uint8_t MAX_RENDERTARGETS = 4;
 static const uint8_t MAX_CUBE_FACES = 6;
 
-// Shader program variations, which determine world position / normal calculation in the vertex shader. Selected per batch.
+// Material texture units
+static const uint8_t TU_BASECOLOR = 0;
+static const uint8_t TU_NORMAL = 1;
+static const uint8_t TU_METALLIC_ROUGHNESS = 2;
+static const uint8_t TU_OCCLUSION = 3;
+static const uint8_t TU_EMISSIVE = 4;
+
+// Shader program variations, which determine world position / normal calculation in the vertex shader. Selected per batch. Ordered instancing first assuming they are smaller objects drawn near the camera to reduce lit overdraw.
 static const uint8_t SP_STATIC = 0x0;
-static const uint8_t SP_STATIC_NOINSTANCING = 0x1;
-static const uint8_t SP_BILLBOARD = 0x2;
-static const uint8_t SP_SKINNED = 0x3;
-static const uint8_t SP_INSTANCED = 0x4;
+static const uint8_t SP_INSTANCED = 0x1;
+static const uint8_t SP_SKINNED = 0x2;
+// Skinned instancing is not available on WebGL2; regular skinning will be used
+static const uint8_t SP_SKINNED_INSTANCED = 0x3;
+static const uint8_t SP_BILLBOARD = 0x4;
 static const uint8_t MAX_SHADER_VARIATIONS = 5;
 
 enum PrimitiveType
@@ -230,6 +241,42 @@ struct VertexElement
     ElementSemantic semantic;
     uint8_t index;
     size_t offset;
+};
+
+class GfxDataTarget;
+
+/// Queued data to be copied to GPU in the main thread. Data can either be an array or an object like Image.
+struct QueuedGfxData
+{
+    QueuedGfxData() :
+        target(nullptr)
+    {
+    }
+
+    GfxDataTarget* target;
+    size_t start;
+    size_t count;
+    AutoArrayPtr<uint8_t> data;
+    AutoPtr<Object> dataObject;
+};
+
+/// Interface class for objects that need to queue main thread operations for setting up their GPU data.
+class GfxDataTarget
+{
+public:
+    GfxDataTarget();
+    /// If object is destroyed early, remove all queued data related to it.
+    virtual ~GfxDataTarget();
+
+    /// Sets target and calls Gfx::QueueData().
+    void QueueData(QueuedGfxData& data);
+    bool HasQueuedData() const { return numPendingData.load() > 0; }
+
+    /// Finish the data operation on the main thread.
+    virtual void SetQueuedData(const QueuedGfxData& data) = 0;
+
+    /// Data counter managed by Gfx functions.
+    std::atomic<uint32_t> numPendingData;
 };
 
 extern const uint32_t elementSizes[];

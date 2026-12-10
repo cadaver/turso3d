@@ -8,8 +8,6 @@
 #include "../Math/Vector4.h"
 #include "../Resource/Resource.h"
 
-#include <set>
-
 class JSONFile;
 class JSONValue;
 class Material;
@@ -40,16 +38,16 @@ public:
     void SaveJSON(JSONValue& dest) const;
     /// Set shader and pass-specific defines. These are combined with the global and material defines when creating shader programs.
     void SetShader(Shader* shader, const std::string& vsDefines = JSONValue::emptyString, const std::string& fsDefines = JSONValue::emptyString);
-    /// Clear cached shader programs, so that they are recreated on next use.
-    void ResetShaderPrograms();
+    /// Set cached shaders to be recreated.
+    void ResetShaderPrograms() { shadersDirty = true; }
     void SetRenderState(BlendMode blendMode, CompareMode depthTest = CMP_LESS, bool colorWrite = true, bool depthWrite = true);
     /// Apply renderstate. Culling mode is taken from the parent material.
     void Bind();
 
-    /// Return shader program for a geometry type (SP_* constant), creating it on first use.
+    /// Return shader program for a geometry type (SP_* constant), creating it on first use. Not threadsafe; called from view rendering.
     ShaderProgram* GetShaderProgram(uint8_t programBits)
     {
-        if (shaderPrograms[programBits])
+        if (shaderPrograms[programBits] && !shadersDirty)
             return shaderPrograms[programBits];
         else
             return CreateShaderProgram(programBits);
@@ -72,6 +70,7 @@ private:
     CompareMode depthTest;
     bool colorWrite;
     bool depthWrite;
+    bool shadersDirty;
     RefPtr<ShaderProgram> shaderPrograms[MAX_SHADER_VARIATIONS];
     RefPtr<Shader> shader;
     std::string vsDefines;
@@ -121,7 +120,7 @@ public:
     void SetCullMode(CullMode mode);
     /// Set coarse opaque sort group, 0-15. Opaque batches of higher groups are rendered after lower, for example alpha tested after fully solid. Default 0.
     void SetSortGroup(uint8_t group);
-    /// Bind textures and uniform buffer.
+    /// Bind textures and uniform buffer. Update uniforms if were changed. Safe to call only from the main thread.
     void Bind();
 
     Pass* GetPass(PassType type) const { return passes[type]; }
@@ -164,6 +163,7 @@ private:
     std::vector<Vector4> uniformValues;
     std::string vsDefines;
     std::string fsDefines;
+    bool uniformsDirty;
 
     static RefPtr<Material> defaultMaterial;
     static std::string globalVSDefines;

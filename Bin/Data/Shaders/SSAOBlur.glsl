@@ -44,7 +44,8 @@ void frag()
     occ += texture(ssaoTex0, vUv + vec2(-1.5,  1.5) * blurInvSize).r;
     occ += texture(ssaoTex0, vUv + vec2(-0.5,  1.5) * blurInvSize).r;
     occ += texture(ssaoTex0, vUv + vec2( 0.5,  1.5) * blurInvSize).r;
-    occ *= invSamples;
+    // Final effect is multiplicative
+    occ = 1.0 - (occ * invSamples);
 
     fragColor = vec4(occ, occ, occ, 1.0);
 }

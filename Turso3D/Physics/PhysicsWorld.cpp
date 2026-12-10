@@ -8,7 +8,7 @@
 #include "../Math/Ray.h"
 #include "../Math/Sphere.h"
 #include "../Render/DebugRenderer.h"
-#include "../Render/Drawable.h"
+#include "../Render/Geometry.h"
 #include "../Render/Model.h"
 #include "../Scene/Node.h"
 #include "../Scene/Scene.h"
@@ -150,7 +150,7 @@ public:
 
     JPH::ValidateResult OnContactValidate(const JPH::Body& body1, const JPH::Body& body2, JPH::RVec3Arg, const JPH::CollideShapeResult&) override
     {
-        // Reject collision between bodies connected with a non-colliding constraint. The list is not modified during simulation, so reading is thread-safe
+        // Reject collision between bodies connected with a non-colliding constraint. The list is not modified during simulation, so reading is threadsafe
         RigidBody* rigidBody1 = reinterpret_cast<RigidBody*>((uintptr_t)body1.GetUserData());
         if (rigidBody1 && !rigidBody1->noCollideBodies.empty())
         {

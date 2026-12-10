@@ -270,11 +270,11 @@ void DebugRenderer::Render()
     // One-time init
     if (!vertexBuffer)
     {
-        vertexBuffer = VertexBuffer::Allocate();
+        vertexBuffer = new VertexBuffer();
         vertexElements.push_back(VertexElement(ELEM_VECTOR3, SEM_POSITION));
         vertexElements.push_back(VertexElement(ELEM_UBYTE4, SEM_COLOR));
 
-        indexBuffer = IndexBuffer::Allocate();
+        indexBuffer = new IndexBuffer();
 
         Shader* shader = Cache::Load<Shader>("Shaders/DebugLines.glsl");
         if (shader)

@@ -4,7 +4,7 @@
 
 #include "IntVector3.h"
 
-/// 3-dimensional integer box.
+/// Three-dimensional integer box.
 class IntBox
 {
 public:

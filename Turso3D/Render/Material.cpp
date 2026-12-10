@@ -1,6 +1,7 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "Material.h"
+#include "../Base/ThreadSafeAllocator.h"
 #include "../Gfx/Gfx.h"
 #include "../Gfx/Shader.h"
 #include "../Gfx/ShaderProgram.h"
@@ -24,10 +25,10 @@ const char* passNames[] =
 const char* geometryDefines[] = 
 {
     "",
-    "",
-    "BILLBOARD ",
-    "SKINNED ",
     "INSTANCED ",
+    "SKINNED ",
+    "SKINNED_INSTANCED ",
+    "BILLBOARD ",
     nullptr
 };
 
@@ -40,7 +41,8 @@ Pass::Pass() :
     blendMode(BLEND_REPLACE),
     depthTest(CMP_LESS_EQUAL),
     colorWrite(true),
-    depthWrite(true)
+    depthWrite(true),
+    shadersDirty(false)
 {
 }
 
@@ -116,6 +118,13 @@ ShaderProgram* Pass::CreateShaderProgram(uint8_t programBits)
     if (!shader)
         return nullptr;
 
+    if (shadersDirty)
+    {
+        for (size_t i = 0; i < MAX_SHADER_VARIATIONS; ++i)
+            shaderPrograms[i].Reset();
+        shadersDirty = false;
+    }
+
     ShaderProgram* newShaderProgram = shader->CreateProgram(
         Material::GlobalVSDefines() + parent->VSDefines() + vsDefines + geometryDefines[programBits],
         Material::GlobalFSDefines() + parent->FSDefines() + fsDefines
@@ -125,12 +134,6 @@ ShaderProgram* Pass::CreateShaderProgram(uint8_t programBits)
     return newShaderProgram;
 }
 
-void Pass::ResetShaderPrograms()
-{
-    for (size_t i = 0; i < MAX_SHADER_VARIATIONS; ++i)
-        shaderPrograms[i].Reset();
-}
-
 void Pass::Bind()
 {
     Gfx::SetRenderState(blendMode, parent->GetCullMode(), depthTest, colorWrite, depthWrite);
@@ -138,7 +141,8 @@ void Pass::Bind()
 
 Material::Material() :
     cullMode(CULL_BACK),
-    sortGroup(0)
+    sortGroup(0),
+    uniformsDirty(false)
 {
 }
 
@@ -148,19 +152,19 @@ Material::~Material()
 
 void Material::Register()
 {
-    RegisterType<Material>();
-    RegisterType<Pass>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<Material>());
+    RegisterType(Pass::TypeIdStatic(), Pass::TypeNameStatic(), new ThreadSafeAllocator<Pass>());
 }
 
 bool Material::Load(Stream& source)
 {
     ZoneScoped;
 
-    AutoPtr<JSONFile> loadJSON = JSONFile::Allocate();
-    if (!loadJSON->Load(source))
+    JSONFile loadJSON;
+    if (!loadJSON.Load(source))
         return false;
 
-    const JSONValue& root = loadJSON->Root();
+    const JSONValue& root = loadJSON.Root();
 
     if (root.Contains("uniforms"))
     {
@@ -214,7 +218,6 @@ bool Material::Load(Stream& source)
             SetTexture(ParseInt(it->first), Cache::Load<Texture>(it->second.GetString()));
     }
 
-    loadJSON.Reset();
     return true;
 }
 
@@ -372,7 +375,7 @@ void Material::DefineUniforms(size_t numUniforms, const char** names)
         uniformNames[i] = names[i];
     }
 
-    CreateOrUpdateUniformBuffer();
+    uniformsDirty = true;
 }
 
 void Material::DefineUniforms(const std::vector<std::string>& names)
@@ -385,7 +388,7 @@ void Material::DefineUniforms(const std::vector<std::string>& names)
     for (size_t i = 0; i < names.size(); ++i)
         uniformNameHashes[i] = StringHash(names[i]);
 
-    CreateOrUpdateUniformBuffer();
+    uniformsDirty = true;
 }
 
 void Material::DefineUniforms(const std::vector<std::pair<std::string, Vector4> >& uniforms)
@@ -401,7 +404,7 @@ void Material::DefineUniforms(const std::vector<std::pair<std::string, Vector4> 
         uniformValues[i] = uniforms[i].second;
     }
 
-    CreateOrUpdateUniformBuffer();
+    uniformsDirty = true;
 }
 
 void Material::SetUniform(size_t index, const Vector4& value)
@@ -410,8 +413,7 @@ void Material::SetUniform(size_t index, const Vector4& value)
         return;
 
     uniformValues[index] = value;
-
-    CreateOrUpdateUniformBuffer();
+    uniformsDirty = true;
 }
 
 void Material::SetUniform(const std::string& name_, const Vector4& value)
@@ -431,7 +433,7 @@ void Material::SetUniform(StringHash nameHash_, const Vector4& value)
         if (uniformNameHashes[i] == nameHash_)
         {
             uniformValues[i] = value;
-            CreateOrUpdateUniformBuffer();
+            uniformsDirty = true;
             return;
         }
     }
@@ -484,6 +486,9 @@ void Material::Bind()
             textures[i]->Bind(i);
     }
 
+    if (uniformsDirty)
+        CreateOrUpdateUniformBuffer();
+
     if (uniformBuffer)
         uniformBuffer->Bind(UB_MATERIALDATA);
 }
@@ -492,13 +497,15 @@ void Material::CreateOrUpdateUniformBuffer()
 {
     // If is a shared uniform buffer from clone operation, make unique now
     if (!uniformBuffer || uniformBuffer->Refs() > 1)
-        uniformBuffer = UniformBuffer::Allocate(); // Must use the allocator, as release returns the object to it
+        uniformBuffer = new UniformBuffer();
 
     uint32_t dataSize = (uint32_t)uniformValues.size() * sizeof(Vector4);
     if (dataSize != uniformBuffer->Size())
         uniformBuffer->Define(USAGE_DEFAULT, dataSize, uniformValues.data());
-    else if (dataSize)
-        uniformBuffer->SetPendingData(uniformValues.data());
+    else
+        uniformBuffer->SetData(0, dataSize, uniformValues.data());
+
+    uniformsDirty = false;
 }
 
 const Vector4& Material::Uniform(const std::string& name_) const

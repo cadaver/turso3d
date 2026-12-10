@@ -1,6 +1,8 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "Camera.h"
+#include "Drawable.h"
+#include "Geometry.h"
 #include "OcclusionBuffer.h"
 #include "../Base/Tasks.h"
 #include "../Gfx/Gfx.h"
@@ -799,14 +801,6 @@ bool OcclusionBuffer::IsVisible(const BoundingBox& worldBox) const
     }
 
     return false;
-}
-
-uint32_t OcclusionBuffer::NumTriangles() const
-{
-    uint32_t ret = 0;
-    for (auto it = triangles.begin(); it != triangles.end(); ++it)
-        ret += (uint32_t)it->size();
-    return ret;
 }
 
 void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float farClip, bool orthographic)

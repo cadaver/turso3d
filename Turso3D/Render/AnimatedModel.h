@@ -8,8 +8,19 @@ class Animation;
 class AnimationState;
 class Material;
 class Model;
+struct NodeDesc;
 
-static const size_t MAX_BONES = 96;
+/// Data for resetting AnimatedModel bone transforms when applying animations. Can include both skinning and non-skinning bone nodes.
+struct BoneResetData
+{
+    /// Target bone node.
+    Node* node;
+    Vector3 position;
+    Quaternion rotation;
+    Vector3 scale;
+};
+
+typedef std::map<StringHash, uint32_t> SkinIndexMap;
 
 /// Renders a GPU skinned model with animations and possible LOD transitions.
 class AnimatedModel : public StaticModel
@@ -41,7 +52,7 @@ public:
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& dest, Camera* camera) override;
-    void PrepareShadowRender(uint32_t threadIndex, BatchResult& dest, Camera* camera) override;
+    void PrepareShadowRender(uint32_t threadIndex, BatchResult& dest, Camera* camera, Camera* shadowCamera) override;
     void Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance) const override;
     void RenderDebug(DebugRenderer* debug) const override;
 
@@ -49,6 +60,7 @@ protected:
     void UpdateBounds();
     void CheckUpdateSkinning(uint32_t threadIndex);
     void CreateBones();
+    void CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent, const SkinIndexMap& skinIndices);
     void RemoveBones();
     void SetAnimationStatesAttr(const JSONValue& value);
     JSONValue AnimationStatesAttr() const;
@@ -58,7 +70,8 @@ protected:
     uint32_t skinMatrixStart;
     std::atomic<uint32_t> inSkinningAlloc;
     std::vector<Node*> bones;
-    Node* rootBone;
     AutoArrayPtr<Matrix3x4> skinMatrices;
+    std::vector<BoneResetData> boneResetData;
     std::vector<AutoPtr<AnimationState> > animationStates;
+    Node* rootBone;
 };

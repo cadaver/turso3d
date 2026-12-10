@@ -30,6 +30,7 @@
 #include "Render/BillboardSet.h"
 #include "Render/Camera.h"
 #include "Render/DebugRenderer.h"
+#include "Render/GLTFFile.h"
 #include "Render/Light.h"
 #include "Render/LightEnvironment.h"
 #include "Render/Material.h"
@@ -37,6 +38,7 @@
 #include "Render/OcclusionBuffer.h"
 #include "Render/Octree.h"
 #include "Render/ParticleEmitter.h"
+#include "Render/ShadowMap.h"
 #include "Render/StaticModel.h"
 #include "Render/View.h"
 #include "Resource/Cache.h"
@@ -93,14 +95,14 @@ public:
 
     void Init() override
     {
-        model = GetNode()->GetComponent<AnimatedModel>();
+        model = GetNode()->FindComponent<AnimatedModel>();
         if (!model)
             return;
 
         // On load the model will already have animationstates
         if (!model->NumAnimationStates())
         {
-            AnimationState* state = model->AddAnimationState(Cache::Load<Animation>("Jack_Walk.ani"));
+            AnimationState* state = model->AddAnimationState(Cache::Load<Animation>("LowPolyFemale.glb#Walk"));
             if (state)
             {
                 state->SetWeight(1.0f);
@@ -180,6 +182,7 @@ public:
         Tasks::Init(12);
         Cache::AddSearchDir(FS::ExecutableDir() + "Data");
         Audio::Init();
+        Input::SetMouseRelative(true);
 
         scene = Scene::Allocate();
         viewBuffer = new ViewBuffer();
@@ -199,10 +202,8 @@ public:
         Cache::Store(customMat);
 
         CreateScenePreset(0);
-
-        Input::SetMouseRelative(true);
-
         frameTimer.Reset();
+
         return true;
     }
 
@@ -243,11 +244,15 @@ public:
                 ImGui::Checkbox("SSAO", &ssao);
                 ImGui::Checkbox("Multisample", &multisample);
                 ImGui::Checkbox("Animate", &animate);
+                bool instancedSkinning = BatchResult::InstancedSkinning();
+                if (ImGui::Checkbox("Instanced skinning", &instancedSkinning))
+                    BatchResult::SetInstancedSkinning(instancedSkinning);
                 ImGui::Checkbox("Occlusion", &useOcclusion);
                 ImGui::Checkbox("Octree debug", &octreeDebug);
                 ImGui::Checkbox("Physics debug", &physicsDebug);
                 ImGui::Checkbox("Occlusion debug", &occlusionDebug);
                 ImGui::Checkbox("Shadow debug", &shadowDebug);
+                ImGui::Checkbox("View stats", &viewStats);
                 bool vsync = Gfx::VSync();
                 if (ImGui::Checkbox("VSync", &vsync))
                     Gfx::SetVSync(vsync);
@@ -309,6 +314,8 @@ public:
             occlusionDebug = !occlusionDebug;
         if (Input::KeyPressed(SDLK_7))
             shadowDebug = !shadowDebug;
+        if (Input::KeyPressed(SDLK_8))
+            viewStats = !viewStats;
 
         if (Input::KeyPressed(SDLK_F5))
         {
@@ -424,11 +431,12 @@ public:
         float biasMul = shadowMode > 1 ? 1.25f : 1.0f;
         view.RenderShadowMaps(biasMul, biasMul);
 
-        // Update the viewbuffer's SSAO and multisample config and use it to render the main view and blit to backbuffer
+        // Update the viewbuffer's SSAO and multisample config and use it to render the main view
         viewBuffer->UpdateBuffers(ssao, multisample ? 4 : 1);
         viewBuffer->Render(&view);
-
+        // Render debug using the proper depth buffer, then blit to backbuffer (loses the depth)
         debug.Render();
+        viewBuffer->Blit();
 
         // Note: the debug renders leave the debug viewports active, but UI render will reset it to full
         if (useOcclusion && occlusionDebug)
@@ -436,6 +444,12 @@ public:
 
         if (shadowMode && shadowDebug)
             shadowMap.RenderDebug(IntRect(0, Gfx::RenderHeight() - 288, 3 * 288, Gfx::RenderHeight()));
+
+        if (viewStats)
+        {
+            ImDrawList* list = ImGui::GetBackgroundDrawList();
+            list->AddText(ImVec2(8, 8), IM_COL32(255, 255, 0, 255), view.Stats().ToString().c_str());
+        }
 
         UI::Render();
 
@@ -519,6 +533,7 @@ private:
 
     void CreateScenePreset(int preset)
     {
+        view.ResetLastBounds();
         scene->Clear();
 
         SetRandomSeed(1);
@@ -687,16 +702,15 @@ private:
 
             for (int i = 0; i < 500; ++i)
             {
-                Node* node = scene->CreateNode();
-                node->SetPosition(Vector3(Random() * 90.0f - 45.0f, 0.0f, Random() * 90.0f - 45.0f));
-                node->SetRotation(Quaternion(Random(360.0f), Vector3::UP));
-
-                AnimatedModel* model = node->CreateComponent<AnimatedModel>();
-                model->SetModel(Cache::Load<Model>("Jack.mdl"));
-                model->SetCastShadows(true);
-                model->SetMaxDistance(600.0f);
-
-                node->CreateComponent<Walker>();
+                GLTFFile* gltf = Cache::Load<GLTFFile>("LowPolyFemale.glb");
+                const NodeDesc* root = gltf->FirstRootNode();
+                if (root)
+                {
+                    Node* node = root->Instantiate(scene);
+                    node->SetPosition(Vector3(Random() * 90.0f - 45.0f, 0.0f, Random() * 90.0f - 45.0f));
+                    node->SetRotation(Quaternion(Random(360.0f), Vector3::UP));
+                    node->CreateComponent<Walker>();
+                }
             }
 
             {
@@ -850,6 +864,8 @@ private:
     Quaternion cameraRot = Quaternion::IDENTITY;
     float yaw = 0.0f;
     float pitch = 20.0f;
+    float rotAngle = 0.0f;
+
     int shadowMode = 1;
     int lastShadowMode = -1;
     bool ssao = false;
@@ -860,7 +876,7 @@ private:
     bool physicsDebug = false;
     bool occlusionDebug = false;
     bool shadowDebug = false;
-    float rotAngle = 0.0f;
+    bool viewStats = false;
     bool showUI = false;
 };
 

@@ -2,8 +2,8 @@
 
 #pragma once
 
+#include "Drawable.h"
 #include "../Math/BoundingBox.h"
-#include "../Render/Drawable.h"
 #include "../Scene/Scene.h"
 #include "../Scene/Serializable.h"
 
@@ -11,9 +11,7 @@
 #include <set>
 
 class DebugRenderer;
-class Drawable;
 class Octree;
-class Scene;
 struct UpdateOctreeTask;
 
 static const uint8_t OCTREE_MIN_LEVELS = 1;

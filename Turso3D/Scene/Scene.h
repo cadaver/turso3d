@@ -3,12 +3,12 @@
 #pragma once
 
 #include "Serializable.h"
+#include "../Base/SpinLock.h"
 #include "../IO/JSONValue.h"
 #include "../IO/StringHash.h"
 #include "../Math/BoundingBox.h"
 #include "../Math/Matrix3x4.h"
 
-#include <mutex>
 #include <set>
 
 static const size_t NODE_BIT_SIZE = 64;
@@ -157,7 +157,7 @@ private:
     AutoPtr<UpdatePhysicsTask> updatePhysicsTask;
     std::atomic<size_t> pendingPostUpdateTasks;
     std::vector<uint32_t> removeQueue;
-    std::mutex removeQueueMutex;
+    SpinLock removeQueueLock;
     float maxDeltaTime;
     JSONValue data;
 };

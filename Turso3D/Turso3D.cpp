@@ -15,6 +15,7 @@
 #include "Render/Animation.h"
 #include "Render/AnimationState.h"
 #include "Render/BillboardSet.h"
+#include "Render/GLTFFile.h"
 #include "Render/Light.h"
 #include "Render/LightEnvironment.h"
 #include "Render/Material.h"
@@ -35,6 +36,7 @@ void RegisterObjects()
     Model::Register();
     Material::Register();
     Animation::Register();
+    GLTFFile::Register();
     AudioFile::Register();
 
     Node::Register();
@@ -42,13 +44,6 @@ void RegisterObjects()
     Octree::Register();
     PhysicsWorld::Register();
     LightEnvironment::Register();
-
-    FrameBuffer::Register();
-    IndexBuffer::Register();
-    RenderBuffer::Register();
-    ShaderProgram::Register();
-    UniformBuffer::Register();
-    VertexBuffer::Register();
 
     Drawable::Register();
     StaticModel::Register();

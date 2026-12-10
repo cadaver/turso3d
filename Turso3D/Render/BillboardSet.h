@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Drawable.h"
+#include "Geometry.h"
 #include "../Math/Color.h"
 #include "../Math/Vector2.h"
 #include "../Math/Vector4.h"
@@ -11,6 +12,7 @@
 class IndexBuffer;
 class VertexBuffer;
 class Material;
+struct Geometry;
 
 static const uint16_t DB_WORLDSPACE = 0x4;
 static const uint16_t DB_SORTDISTANCE = 0x8;
@@ -81,6 +83,9 @@ public:
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& result, Camera* camera) override;
+
+    /// Write the vertices of the enabled billboards with positions in world space and return the vertex count. Called during batch sorting.
+    uint32_t WriteVertices(BillboardVertex* dest) const;
 
     /// Return the vertex buffer shared by all billboard sets, filled each frame.
     static VertexBuffer* GetVertexBuffer();

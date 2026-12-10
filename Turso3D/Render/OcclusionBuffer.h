@@ -2,8 +2,6 @@
 
 #pragma once
 
-#include "Drawable.h"
-#include "../Base/AutoPtr.h"
 #include "../Base/RefPtr.h"
 #include "../Gfx/GfxDefs.h"
 #include "../Math/BoundingBox.h"
@@ -17,10 +15,12 @@
 #include <vector>
 
 class Camera;
+class Drawable;
 class ShaderProgram;
 class Texture;
 struct Frustum;
 struct Matrix3x4;
+struct OccluderBatch;
 struct RasterizeOcclusionBandTask;
 struct SetupOccludersTask;
 
@@ -85,8 +85,6 @@ public:
     int BufferWidth() const { return bufferWidth; }
     float MinScreenSize() const { return minScreenSize; }
     uint32_t TriangleBudget() const { return triangleBudget; }
-    /// Return number of occluder triangles set up for rasterization on the last frame.
-    uint32_t NumTriangles() const;
     const std::vector<Drawable*>& SelectedOccluders() const { return selectedOccluders; }
     const std::vector<OccluderBatch>& SelectedBatches() const { return selectedBatches; }
 

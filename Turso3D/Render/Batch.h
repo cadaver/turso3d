@@ -7,30 +7,57 @@
 #include "../Math/Matrix3x4.h"
 
 #include <cassert>
-#include <map>
 #include <vector>
+#include <unordered_map>
 
+class BillboardSet;
 class Drawable;
 class Light;
 class Pass;
 struct BillboardVertex;
 struct Geometry;
-class ShadowMap;
+struct ShadowMap;
 
 /// Collection of instance transforms for opaque static object rendering.
 struct StaticBatchGroup
 {
     StaticBatchGroup() :
-        maxDistance(0.0f)
+        minDistance(M_MAX_FLOAT)
     {
     }
 
     std::vector<const Matrix3x4*> matrices;
-    float maxDistance;
+    float minDistance;
+};
+
+/// Collection of skin matrix start indices for instanced skinned rendering.
+struct SkinnedBatchGroup
+{
+    SkinnedBatchGroup() :
+        minDistance(M_MAX_FLOAT)
+    {
+    }
+
+    std::vector<uint32_t> skinStarts;
+    float minDistance;
 };
 
 typedef std::pair<Pass*, Geometry*> BatchGroupKey;
-typedef std::map<BatchGroupKey, StaticBatchGroup> BatchGroupMap;
+
+/// Helper struct for using a pair as a key in unordered_map.
+struct PairHash
+{
+    template <class T1, class T2>
+    std::size_t operator () (const std::pair<T1, T2>& p) const 
+    {
+        auto h1 = std::hash<T1>{}(p.first);
+        auto h2 = std::hash<T2>{}(p.second);
+        return h1 ^ h2;
+    }
+};
+
+typedef std::unordered_map<BatchGroupKey, StaticBatchGroup, PairHash> BatchGroupMap;
+typedef std::unordered_map<BatchGroupKey, SkinnedBatchGroup, PairHash> SkinnedBatchGroupMap;
 
 /// Recorded draw call from a Drawable for scene rendering.
 struct Batch
@@ -39,50 +66,47 @@ struct Batch
     Geometry* geometry;
     /// Geometry type (SP_* constant) which selects the shader program variation.
     uint8_t programBits;
-    /// Set on an instanced batch converted from adjacent static batches, which remain in the batch list after it. Rendering skips them by advancing instanceCount batches.
-    bool skipInstances;
 
     /// Static batches use a world transform, instanced batches an instance data offset, and skinned batches a skin matrix data offset.
+    /// Skinned instanced batches use an offset into the skin instance data. When collecting a non-grouped skinned instanced (alpha) batch, it holds the skin matrix start index until converted.
+    /// Billboard batches hold the source billboard set until sorted, after which they hold the first index in the shared billboard index buffer.
     union
     {
         const Matrix3x4* transform;
+        const BillboardSet* billboardSet;
         uint32_t instanceStart;
         uint32_t skinMatrixStart;
+        uint32_t drawStart;
     };
 
-    /// Number of instances for instanced batches, or skin matrix data size in bytes for skinned batches.
+    /// Number of instances for instanced batches, skin matrix data size in bytes for skinned batches, or number of indices for sorted billboard batches.
     union
     {
         uint32_t instanceCount;
         uint16_t skinMatrixSize;
+        uint32_t drawCount;
     };
 
-    // Distance is filled when the batch is collected, and is replaced by the sort key when opaque batches are sorted
+    /// Sort key for opaque batches, distance for alpha batches' back-to-front sorting.
     union
     {
         uint64_t sortKey;
         float distance;
     };
 
-    /// Calculate the opaque batch front-to-back sort key from the material sort group, the pass's max. distance (coarse front-to-back by pass) and the batch's own distance.
-    void CalculateSortKey(uint8_t sortGroup, float passDistance)
+    /// Calculate the opaque batch sort key from (most to least significant) sort group, coarse depth from farclip scaled distance, shader, pass/material and geometry.
+    void CalculateSortKey(uint8_t sortGroup, float scaledDistance)
     {
-        uint64_t passId = ((size_t)pass >> 4) & 0xfff;
+        uint64_t passId = ((size_t)pass >> 4) & 0xffff;
         uint64_t geomId = ((size_t)geometry >> 4) & 0xffff;
-        uint64_t geomDistance = DistanceSortBits(distance);
-        sortKey = ((uint64_t)(sortGroup & 0xf) << 60) | (DistanceSortBits(passDistance) << 44) | (passId << 32) | (geomDistance << 16) | geomId;
-    }
-
-    /// Return 16-bit coarse sort value for a distance. Uses the high bits of the float, which sort the same way as positive floats
-    static uint64_t DistanceSortBits(float distance)
-    {
-        union { float f; uint32_t u; } bits;
-        bits.f = distance > 0.0f ? distance : 0.0f;
-        return bits.u >> 16;
+        uint8_t depthBucket = (uint8_t)(scaledDistance * 31.0f);
+        // depthBucket is not clamped, so leave bits before the sortGroup
+        sortKey = ((uint64_t)sortGroup << 48) | ((uint64_t)depthBucket << 35) | ((uint64_t)programBits << 32) | (passId << 16) | geomId;
     }
 
     /// Sort a collection of batches, and if a valid instance write pos specified, convert static batches with adjacent same state to instances.
-    static void Sort(std::vector<Batch>& batches, bool byDistance, Matrix3x4* instanceVertexData, uint32_t instanceWritePos = M_MAX_UINT);
+    /// If a valid billboard write pos specified, write billboard vertices in sort order and merge adjacent billboard batches with the same pass into one draw.
+    static void Sort(std::vector<Batch>& batches, bool byDistance, Matrix3x4* instanceVertexData, uint32_t instanceWritePos = M_MAX_UINT, BillboardVertex* billboardVertexData = nullptr, uint32_t billboardWritePos = M_MAX_UINT);
 };
 
 /// Stored instance matrix copy operation.
@@ -101,10 +125,10 @@ struct SkinMatrixSource
     uint16_t byteSize;
 };
 
-/// Stored billboard vertex data copy operation.
-struct BillboardSource
+/// Stored skin instance data (skin matrix start index per instance) copy operation.
+struct SkinInstanceSource
 {
-    const BillboardVertex* vertexData;
+    const uint32_t* skinStarts;
     uint32_t destOffset;
     uint32_t count;
 };
@@ -113,11 +137,13 @@ struct BillboardSource
 struct BatchResult
 {
     BatchGroupMap opaqueBatchGroups;
+    SkinnedBatchGroupMap skinnedBatchGroups;
     std::vector<Batch> opaqueBatches;
     std::vector<InstanceMatrixSource> groupMatrixSources;
     std::vector<SkinMatrixSource> skinMatrixSources;
-    std::vector<BillboardSource> billboardSources;
+    std::vector<SkinInstanceSource> skinInstanceSources;
     uint32_t totalGroupMatrices;
+    uint32_t totalSkinInstances;
 
     /// Find or create the static batch group for a pass and geometry. Caches the last lookup.
     StaticBatchGroup& FindStaticGroup(Pass* pass, Geometry* geometry)
@@ -132,22 +158,40 @@ struct BatchResult
     }
 
     /// Add a grouped static opaque batch. Find the correct group beforehand with FindStaticGroup().
-    void AddStaticGroupBatch(StaticBatchGroup& dest, const Matrix3x4* transform, float distance)
+    void AddStaticGroupBatch(StaticBatchGroup& dest, const Matrix3x4* transform, float scaledDistance)
     {
         dest.matrices.push_back(transform);
-        dest.maxDistance = Max(dest.maxDistance, distance);
+        dest.minDistance = Min(dest.minDistance, scaledDistance);
         ++totalGroupMatrices;
     }
 
-    /// Add a non-grouped opaque batch. Its distance should be filled for sorting
+    /// Find or create the skinned instanced batch group for a pass and geometry. Caches the last lookup.
+    SkinnedBatchGroup& FindSkinnedGroup(Pass* pass, Geometry* geometry)
+    {
+        BatchGroupKey key(pass, geometry);
+        if (!lastSkinnedGroup || key != lastSkinnedKey)
+        {
+            lastSkinnedKey = key;
+            lastSkinnedGroup = &skinnedBatchGroups[key];
+        }
+        return *lastSkinnedGroup;
+    }
+
+    /// Add a skinned instanced batch (opaque or shadow) to a group. The skin start is the index of the model's first matrix in the skin matrix data.
+    void AddSkinnedGroupBatch(SkinnedBatchGroup& dest, uint32_t skinStart, float scaledDistance)
+    {
+        dest.skinStarts.push_back(skinStart);
+        dest.minDistance = Min(dest.minDistance, scaledDistance);
+        ++totalSkinInstances;
+    }
+
+    /// Add a non-grouped opaque batch. Its distance should be filled for sorting.
     void AddOpaqueBatch(const Batch& batch)
     {
-        // Static opaques should go to a group directly
-        assert(batch.programBits);
         opaqueBatches.push_back(batch);
     }
 
-    /// Return distance used for sorting, when the result is used for a shadow view. Main view drawables use the camera distance they have already calculated
+    /// Return distance used for sorting, when the result is used for a shadow view. Main view drawables use the camera distance they have already calculated. The returned value has to be scaled with shadow camera's far clip for correct depth bucketing.
     float SortDistance(const Vector3& position) const
     {
         Vector3 offset = position - sortOrigin;
@@ -174,38 +218,36 @@ struct BatchResult
         return src.destOffset;
     }
 
-    /// Queue billboard vertices (4 per billboard) for copying to the shared billboard vertex buffer and return the start vertex in it.
-    uint32_t AddBillboards(const BillboardVertex* vertexData, uint32_t count)
-    {
-        BillboardSource src;
-        src.vertexData = vertexData;
-        src.destOffset = AllocateBillboards(count);
-        src.count = count;
-        billboardSources.push_back(src);
-
-        return src.destOffset;
-    }
-
     void Clear();
     /// Merge another %BatchResult.
     void Merge(const BatchResult& result);
-    /// Create renderable opaque instanced batches from the static opaque batch groups.
+    /// Create renderable instanced batches from the static opaque and skinned batch groups.
     void CreateGroupBatches();
 
     /// Reset the per-frame allocators for instance, skin matrix and billboard data. Called by View.
     static void ResetPerObjectAllocations();
     /// Allocate instance matrices and return the start index. Threadsafe.
     static uint32_t AllocateInstanceMatrices(uint32_t count);
-    /// Allocate skin matrix data and return the byte offset. Allocated as bytes instead of matrices due to uniform offset alignment requirement. Threadsafe.
+    /// Allocate skin matrix data and return the byte offset. Allocated as bytes instead of matrices due to uniform offset alignment requirement when not using instanced skinning. Threadsafe.
     static uint32_t AllocateSkinMatrices(uint16_t byteSize);
-    /// Allocate billboard vertices and return the start index. Threadsafe.
+    /// Allocate skin instance data and return the start index. Threadsafe.
+    static uint32_t AllocateSkinInstances(uint32_t count);
+    /// Allocate billboard vertices and return the start index. Called by View after batch collection. Threadsafe.
     static uint32_t AllocateBillboards(uint32_t count);
     static uint32_t InstanceMatrixCount();
     static uint32_t SkinMatrixDataSize();
+    static uint32_t SkinInstanceCount();
     static uint32_t BillboardCount();
+
+    /// Set whether to use instanced skinning (skin matrices in a texture buffer.) Not supported on WebGL2, where per-model uniform buffer ranges are always used. Change only between frames.
+    static void SetInstancedSkinning(bool enable);
+    /// Return whether instanced skinning is in use.
+    static bool InstancedSkinning();
 
     BatchGroupKey lastKey;
     StaticBatchGroup* lastGroup;
+    BatchGroupKey lastSkinnedKey;
+    SkinnedBatchGroup* lastSkinnedGroup;
     Vector3 sortOrigin;
     Vector3 sortDirection;
     bool sortOrthographic = false;
@@ -216,6 +258,10 @@ struct MainBatchResult : public BatchResult
 {
     std::vector<Batch> alphaBatches;
     uint32_t alphaInstanceDataSize;
+    uint32_t alphaSkinInstances;
+    /// Billboard vertices of opaque and alpha batches, to be allocated by View for writing during sort.
+    uint32_t opaqueBillboardVertices;
+    uint32_t alphaBillboardVertices;
     BoundingBox combinedBounds;
     BoundingBox lastCombinedBounds;
     std::vector<Light*> lights;
@@ -226,6 +272,9 @@ struct MainBatchResult : public BatchResult
         BatchResult::Clear();
 
         alphaInstanceDataSize = 0;
+        alphaSkinInstances = 0;
+        opaqueBillboardVertices = 0;
+        alphaBillboardVertices = 0;
         combinedBounds.Undefine();
         alphaBatches.clear();
         lights.clear();
@@ -236,8 +285,10 @@ struct MainBatchResult : public BatchResult
     {
         alphaBatches.push_back(batch);
 
-        if (!batch.programBits)
+        if (batch.programBits == SP_STATIC)
             ++alphaInstanceDataSize; // Assume the batch will be converted to instanced
+        else if (batch.programBits == SP_SKINNED_INSTANCED)
+            ++alphaSkinInstances; // Will be converted to a single instance by View
     }
 
     /// Create final opaque instanced batches from the static opaque batch groups of several batch results.

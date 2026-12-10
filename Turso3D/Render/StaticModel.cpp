@@ -2,6 +2,7 @@
 
 #include "Batch.h"
 #include "Camera.h"
+#include "Geometry.h"
 #include "Material.h"
 #include "Model.h"
 #include "Octree.h" 
@@ -17,6 +18,7 @@ static const float LOD_DISTANCE_THRESHOLD = 0.1f;
 StaticModel::StaticModel() :
     lastLodDistance(0.0f)
 {
+    SetDrawableBit(DB_INSTANCED, true);
 }
 
 StaticModel::~StaticModel()
@@ -27,6 +29,7 @@ void StaticModel::Register()
 {
     RegisterType<StaticModel>();
     CopyBaseAttributes<StaticModel, Drawable>();
+    RegisterAttribute("instanced", &StaticModel::IsInstanced, &StaticModel::SetInstanced);
     RegisterMixedRefAttribute("model", &StaticModel::ModelAttr, &StaticModel::SetModelAttr);
     RegisterMixedRefAttribute("materials", &StaticModel::MaterialsAttr, &StaticModel::SetMaterialsAttr);
     RegisterMixedRefAttribute("occluderModel", &StaticModel::OccluderModelAttr, &StaticModel::SetOccluderModelAttr);
@@ -40,6 +43,11 @@ void StaticModel::SetOccluderModel(Model* model_)
 Model* StaticModel::GetOccluderModel() const
 {
     return occluderModel;
+}
+
+void StaticModel::SetInstanced(bool enable)
+{
+    SetDrawableBit(DB_INSTANCED, enable);
 }
 
 void StaticModel::SetModel(Model* model_)
@@ -122,13 +130,30 @@ void StaticModel::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resul
 
     scene->lastVisible[id] = Gfx::CurrentFrame();
 
+    // In case the model is a large piece of scenery, approximate the render far extent by adding half of the bounding box size.
+    // This makes small and animating objects render in front more reliably to reduce overdraw
+    distance += worldBounds.Size().Length() * 0.5f;
+
     for (uint32_t i = 0; i < batches.Size(); ++i)
     {
         Material* material = batches[i].material;
         Pass* opaquePass = material->GetPass(PASS_OPAQUE);
 
         if (opaquePass)
-            result.AddStaticGroupBatch(result.FindStaticGroup(opaquePass, batches[i].geometry), &worldTransform, distance);
+        {
+            if (drawableBits & DB_INSTANCED)
+                result.AddStaticGroupBatch(result.FindStaticGroup(opaquePass, batches[i].geometry), &worldTransform, distance / camera->FarClip());
+            else
+            {
+                Batch batch;
+                batch.programBits = SP_STATIC;
+                batch.pass = opaquePass;
+                batch.geometry = batches[i].geometry;
+                batch.transform = &worldTransform;
+                batch.CalculateSortKey(material->SortGroup(), distance / camera->FarClip());
+                result.AddOpaqueBatch(batch);
+            }
+        }
         else
         {
             Pass* alphaPass = material->GetPass(PASS_ALPHA);
@@ -146,14 +171,16 @@ void StaticModel::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resul
     }
 }
 
-void StaticModel::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& result, Camera* camera)
+void StaticModel::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& result, Camera* camera, Camera* shadowCamera)
 {
+    const Matrix3x4& worldTransform = scene->worldTransforms[id];
+
     // Max. distance is not checked. Instead small caster culling is done separately by the light
     Vector3 center = scene->worldBounds[id].Center();
 
     // Note: camera passed in is the main view camera. Main view and shadow maps need to agree on the LOD level to prevent rendering artifacts
     if (drawableBits & DB_HASLODLEVELS)
-        UpdateLod(camera->LodDistance((center - camera->WorldPosition()).Length(), WorldTransform().ScaleFactor()));
+        UpdateLod(camera->LodDistance((center - camera->WorldPosition()).Length(), worldTransform.ScaleFactor()));
 
     // Sort by distance to the light instead
     float sortDistance = result.SortDistance(center);
@@ -162,9 +189,21 @@ void StaticModel::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& res
     {
         Material* material = batches[i].material;
         Pass* opaquePass = material->GetPass(PASS_SHADOW);
+        if (!opaquePass)
+            continue;
 
-        if (opaquePass)
-            result.AddStaticGroupBatch(result.FindStaticGroup(opaquePass, batches[i].geometry), &WorldTransform(), sortDistance);
+        if (drawableBits & DB_INSTANCED)
+            result.AddStaticGroupBatch(result.FindStaticGroup(opaquePass, batches[i].geometry), &worldTransform, Min(sortDistance / shadowCamera->FarClip(), 1.0f));
+        else
+        {
+            Batch batch;
+            batch.programBits = SP_STATIC;
+            batch.pass = opaquePass;
+            batch.geometry = batches[i].geometry;
+            batch.transform = &worldTransform;
+            batch.CalculateSortKey(material->SortGroup(), sortDistance / shadowCamera->FarClip());
+            result.AddOpaqueBatch(batch);
+        }
     }
 }
 

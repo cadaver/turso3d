@@ -3,9 +3,11 @@
 #include "GLHeaders.h"
 #include "Gfx.h"
 #include "VertexBuffer.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
+#include <mutex>
 
 static uint32_t boundAttributes = 0;
 static VertexBuffer* boundVertexBuffer = nullptr;
@@ -47,8 +49,7 @@ VertexBuffer::VertexBuffer() :
     usage(USAGE_DEFAULT),
     numVertices(0),
     vertexSize(0),
-    attributes(0),
-    pendingData(nullptr)
+    attributes(0)
 {
 }
 
@@ -59,16 +60,9 @@ VertexBuffer::~VertexBuffer()
         FreeGPU();
 }
 
-void VertexBuffer::Register()
-{
-    RegisterType<VertexBuffer>();
-}
-
 bool VertexBuffer::Define(ResourceUsage usage_, size_t numVertices_, const std::vector<VertexElement>& elements_, const void* data)
 {
     ZoneScoped;
-
-    assert(Gfx::IsInitialized());
 
     if (!numVertices_ || !elements_.size())
     {
@@ -78,7 +72,6 @@ bool VertexBuffer::Define(ResourceUsage usage_, size_t numVertices_, const std::
 
     numVertices = numVertices_;
     usage = usage_;
-    pendingData = nullptr;
 
     // Determine offset of elements and the vertex size
     vertexSize = 0;
@@ -92,11 +85,28 @@ bool VertexBuffer::Define(ResourceUsage usage_, size_t numVertices_, const std::
 
     attributes = CalculateAttributeMask(elements);
 
-    return Create(data);
+    // Allow non-main thread operation for resource loading
+    if (IsMainThread())
+        return Create(data);
+    else
+    {
+        if (data)
+        {
+            QueuedGfxData gfxData;
+            gfxData.start = 0;
+            gfxData.count = numVertices;
+            gfxData.data = new uint8_t[numVertices * vertexSize];
+            memcpy(gfxData.data, data, numVertices * vertexSize);
+            QueueData(gfxData);
+        }
+        return true;
+    }
 }
 
 bool VertexBuffer::SetData(size_t firstVertex, size_t numVertices_, const void* data, bool discard)
 {
+    ZoneScoped;
+
     if (!data)
     {
         LOGERROR("Null source data for updating vertex buffer");
@@ -108,8 +118,21 @@ bool VertexBuffer::SetData(size_t firstVertex, size_t numVertices_, const void* 
         return false;
     }
 
+    if (!IsMainThread())
+    {
+        QueuedGfxData gfxData;
+        gfxData.start = firstVertex;
+        gfxData.count = numVertices_;
+        gfxData.data = new uint8_t[numVertices_ * vertexSize];
+        memcpy(gfxData.data, data, numVertices_ * vertexSize);
+        QueueData(gfxData);
+        return true;
+    }
+
     if (buffer)
     {
+        assert(IsMainThread());
+
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
         boundVertexBuffer = this;
 
@@ -124,17 +147,17 @@ bool VertexBuffer::SetData(size_t firstVertex, size_t numVertices_, const void* 
             glBufferSubData(GL_ARRAY_BUFFER, firstVertex * vertexSize, numVertices_ * vertexSize, data);
     }
 
-    pendingData = nullptr;
     return true;
 }
 
 void VertexBuffer::Bind(uint32_t attributeMask)
 {
+    // Finish data copies early if needed now
+    if (HasQueuedData())
+        Gfx::FlushQueuedData(this);
+
     if (!buffer)
         return;
-
-    if (pendingData)
-        SetData(0, pendingDataSize, pendingData);
 
     // Special case attributeMask 0 used when binding for instancing
     if (!attributeMask)
@@ -200,6 +223,8 @@ void VertexBuffer::FreeGPU()
 {
     if (buffer)
     {
+        assert(IsMainThread());
+
         glDeleteBuffers(1, &buffer);
         buffer = 0;
         vertexSize = 0;
@@ -211,6 +236,40 @@ void VertexBuffer::FreeGPU()
         if (boundVertexAttribSource == this)
             boundVertexAttribSource = nullptr;
     }
+}
+
+void VertexBuffer::SetQueuedData(const QueuedGfxData& data)
+{
+    if (!buffer)
+    {
+        if (data.count == numVertices)
+        {
+            Create(data.data);
+            return;
+        }
+        else
+            Create(nullptr);
+    }
+
+    SetData(data.start, data.count, data.data);
+}
+
+void VertexBuffer::StoreGPUData(void* dest, size_t firstVertex, size_t numVertices_) const
+{
+    ZoneScoped;
+
+#ifndef GL_ES_VERSION_3_0
+    assert(IsMainThread());
+
+    if (buffer)
+    {
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+        boundVertexBuffer = const_cast<VertexBuffer*>(this);
+        glGetBufferSubData(GL_ARRAY_BUFFER, firstVertex * vertexSize, numVertices_ * vertexSize, dest);
+    }
+#else
+    LOGERROR("StoreGPUData is not supported on WebGL2");
+#endif
 }
 
 uint32_t VertexBuffer::CalculateAttributeMask(const std::vector<VertexElement>& elements)
@@ -227,6 +286,16 @@ uint32_t VertexBuffer::CalculateAttributeMask(const std::vector<VertexElement>& 
     return attributes;
 }
 
+uint32_t VertexBuffer::CalculateVertexSize(const std::vector<VertexElement>& elements)
+{
+    uint32_t vertexSize = 0;
+
+    for (uint32_t i = 0; i < elements.size(); ++i)
+        vertexSize += elementSizes[elements[i].type];
+
+    return vertexSize;
+}
+
 uint32_t VertexBuffer::VertexElementSize(const VertexElement& element)
 {
     return elementSizes[element.type];
@@ -234,6 +303,9 @@ uint32_t VertexBuffer::VertexElementSize(const VertexElement& element)
 
 bool VertexBuffer::Create(const void* data)
 {
+    assert(Gfx::IsInitialized());
+    assert(IsMainThread());
+
     if (!buffer)
         glGenBuffers(1, &buffer);
 

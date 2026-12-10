@@ -3,6 +3,7 @@
 #include "ALDefs.h"
 #include "Audio.h"
 #include "AudioFile.h"
+#include "../Base/ThreadSafeAllocator.h"
 #include "../IO/Log.h"
 #include "../IO/Stream.h"
 
@@ -42,7 +43,7 @@ AudioFile::~AudioFile()
 
 void AudioFile::Register()
 {
-    RegisterType<AudioFile>();
+    RegisterType(TypeIdStatic(), TypeNameStatic(), new ThreadSafeAllocator<AudioFile>());
 }
 
 bool AudioFile::Load(Stream& source)

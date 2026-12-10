@@ -4,7 +4,27 @@ in vec2 texCoord;
 in vec2 texCoord1; // Billboard size
 in vec4 tangent;
 
-#if defined(INSTANCED)
+#if defined(SKINNED_INSTANCED)
+// Skin matrices of all instanced skinned models are in a texture buffer, 3 texels (rows) per matrix.
+// Per-instance data holds the index of the model's first skin matrix
+in vec4 texCoord3;
+in vec4 blendWeights;
+in vec4 blendIndices;
+uniform samplerBuffer skinMatrixBuffer13;
+
+mat3x4 GetSkinMatrix(int index)
+{
+    int texel = index * 3;
+    return mat3x4(texelFetch(skinMatrixBuffer13, texel), texelFetch(skinMatrixBuffer13, texel + 1), texelFetch(skinMatrixBuffer13, texel + 2));
+}
+
+mat3x4 GetWorldMatrix()
+{
+    ivec4 indices = ivec4(blendIndices) + ivec4(int(texCoord3.x));
+    return GetSkinMatrix(indices.x) * blendWeights.x + GetSkinMatrix(indices.y) * blendWeights.y +
+           GetSkinMatrix(indices.z) * blendWeights.z + GetSkinMatrix(indices.w) * blendWeights.w;
+}
+#elif defined(INSTANCED)
 in vec4 texCoord3;
 in vec4 texCoord4;
 in vec4 texCoord5;
@@ -48,9 +68,10 @@ vec3 GetWorldTangent()
     return normalize(vec4(tangent.xyz, 0.0) * GetWorldMatrix());
 }
 #else
+// Billboard positions are already in world space, so that billboard sets with the same material can be drawn together
 vec3 GetWorldPos()
 {
-    return vec4(position, 1.0) * GetWorldMatrix() + vec4(texCoord1.x, texCoord1.y, 0.0, 0.0) * cameraWorldMatrix;
+    return position + vec4(texCoord1.x, texCoord1.y, 0.0, 0.0) * cameraWorldMatrix;
 }
 
 vec3 GetWorldNormal()

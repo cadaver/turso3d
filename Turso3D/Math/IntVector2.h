@@ -6,7 +6,7 @@
 
 #include <string>
 
-/// 2-dimensional integer vector.
+/// Two-dimensional integer vector.
 struct IntVector2
 {
     int x;

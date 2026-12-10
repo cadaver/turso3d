@@ -3,6 +3,7 @@
 #include "GLHeaders.h"
 #include "Gfx.h"
 #include "Texture.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 #include "../Resource/Image.h"
 
@@ -172,6 +173,7 @@ Texture::Texture() :
     format(FMT_NONE),
     multisample(0),
     numLevels(0),
+    samplerDirty(false),
     filter(FILTER_TRILINEAR),
     address(ADDRESS_WRAP),
     maxAnisotropy(16),
@@ -210,30 +212,31 @@ bool Texture::Load(Stream& source)
         loadImage = rgbaImage; // This destroys the original compressed image
     }
 
-    std::vector<ImageLevel> initialData;
+    DefineSampler(FILTER_TRILINEAR, ADDRESS_WRAP);
 
-    for (uint8_t j = 0; j < loadImage->NumLevels(); ++j)
-        initialData.push_back(loadImage->Level(j));
+    QueuedGfxData data;
+    data.dataObject = loadImage.Detach();
 
-    uint8_t numLevels_ = (uint8_t)initialData.size();
-    if (!loadImage->IsCompressed())
-        numLevels_ = 0; // Request mip generation
+    // Perform either immediate or queued GPU upload
+    if (IsMainThread())
+        SetQueuedData(data);
+    else
+        QueueData(data);
 
-    bool success = Define(TEX_2D, loadImage->Size(), loadImage->Format(), 1, numLevels_, initialData.data());
-    // TODO: Read a parameter file for the sampling parameters, or set parameters in the resource name as query parameters
-    success &= DefineSampler(FILTER_TRILINEAR, ADDRESS_WRAP);
-
-    return success;
+    // TODO: texture creation failure not tracked if image loaded successfully
+    return true;
 }
 
-bool Texture::Define(TextureType type_, const IntVector2& size_, TextureFormat format_, int multisample_, size_t numLevels_, const ImageLevel* initialData)
+bool Texture::Define(TextureType type_, const IntVector2& size_, TextureFormat format_, uint8_t multisample_, uint8_t numLevels_, const ImageLevel* initialData)
 {
     return Define(type_, IntVector3(size_.x, size_.y, 1), format_, multisample_, numLevels_, initialData);
 }
 
-bool Texture::Define(TextureType type_, const IntVector3& size_, TextureFormat format_, int multisample_, size_t numLevels_, const ImageLevel* initialData)
+bool Texture::Define(TextureType type_, const IntVector3& size_, TextureFormat format_, uint8_t multisample_, uint8_t numLevels_, const ImageLevel* initialData)
 {
     ZoneScoped;
+
+    assert(IsMainThread());
 
     FreeGPU();
 
@@ -376,78 +379,15 @@ bool Texture::Define(TextureType type_, const IntVector3& size_, TextureFormat f
     return true;
 }
 
-bool Texture::DefineSampler(TextureFilterMode filter_, TextureAddressMode address_, uint32_t maxAnisotropy_, float minLod_, float maxLod_, const Color& borderColor_)
+void Texture::DefineSampler(TextureFilterMode filter_, TextureAddressMode address_, uint32_t maxAnisotropy_, float minLod_, float maxLod_, const Color& borderColor_)
 {
-    ZoneScoped;
-
     filter = filter_;
     address = address_;
     maxAnisotropy = maxAnisotropy_;
     minLod = minLod_;
     maxLod = maxLod_;
     borderColor = borderColor_;
-
-    if (!texture)
-    {
-        LOGERROR("Texture must be defined before defining sampling parameters");
-        return false;
-    }
-
-    ForceBind();
-
-    switch (filter)
-    {
-    case FILTER_POINT:
-    case COMPARE_POINT:
-        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        break;
-
-    case FILTER_BILINEAR:
-    case COMPARE_BILINEAR:
-        if (numLevels < 2)
-            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        else
-            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
-        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        break;
-
-    case FILTER_ANISOTROPIC:
-    case FILTER_TRILINEAR:
-    case COMPARE_ANISOTROPIC:
-    case COMPARE_TRILINEAR:
-        if (numLevels < 2)
-            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        else
-            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        break;
-
-    default:
-        break;
-    }
-
-    glTexParameteri(target, GL_TEXTURE_WRAP_S, glWrapModes[address]);
-    glTexParameteri(target, GL_TEXTURE_WRAP_T, glWrapModes[address]);
-    glTexParameteri(target, GL_TEXTURE_WRAP_R, glWrapModes[address]);
-
-    glTexParameterf(target, GL_TEXTURE_MIN_LOD, minLod);
-    glTexParameterf(target, GL_TEXTURE_MAX_LOD, maxLod);
-
-#ifndef GL_ES_VERSION_3_0
-    glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, filter == FILTER_ANISOTROPIC ? maxAnisotropy : 1.0f);
-    glTexParameterfv(target, GL_TEXTURE_BORDER_COLOR, borderColor.Data());
-#endif
-
-    if (filter >= COMPARE_POINT)
-    {
-        glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-        glTexParameteri(target, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-    }
-    else
-        glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-
-    return true;
+    samplerDirty = true;
 }
 
 bool Texture::SetData(size_t level, const IntRect& rect, const ImageLevel& data)
@@ -459,6 +399,8 @@ bool Texture::SetData(size_t level, const IntBox& box, const ImageLevel& data)
 {
     if (!texture)
         return true;
+
+    assert(IsMainThread());
 
     if (multisample > 1)
     {
@@ -530,13 +472,19 @@ void Texture::GenerateMipmap()
     if (!texture)
         return;
 
-    ForceBind();
+    assert(IsMainThread());
 
+    ForceBind();
     glGenerateMipmap(target);
 }
 
 void Texture::Bind(uint8_t unit)
 {
+    if (HasQueuedData())
+        Gfx::FlushQueuedData(this);
+    if (samplerDirty)
+        ApplySampler();
+
     if (unit >= MAX_TEXTURE_UNITS || !texture || boundTextures[unit] == this)
         return;
 
@@ -558,6 +506,8 @@ void Texture::FreeGPU()
 {
     if (texture)
     {
+        assert(IsMainThread());
+
         glDeleteTextures(1, &texture);
         texture = 0;
         size = IntVector3::ZERO;
@@ -599,6 +549,117 @@ uint32_t Texture::GPUTarget() const
 
 void Texture::ForceBind()
 {
-    boundTextures[0] = nullptr;
-    Bind(0);
+    uint8_t unit = 0;
+
+    if (activeTextureUnit != unit)
+    {
+        glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
+        activeTextureUnit = unit;
+    }
+
+    if (activeTargets[unit] && activeTargets[unit] != target)
+        glBindTexture(activeTargets[unit], 0);
+
+    glBindTexture(target, texture);
+    activeTargets[unit] = target;
+    boundTextures[unit] = this;
+}
+
+void Texture::SetQueuedData(const QueuedGfxData& data)
+{
+    Image* loadImage = static_cast<Image*>(data.dataObject.Get());
+    assert(loadImage);
+
+    std::vector<ImageLevel> initialData;
+
+    for (uint8_t j = 0; j < loadImage->NumLevels(); ++j)
+        initialData.push_back(loadImage->Level(j));
+
+    uint8_t numLevels_ = (uint8_t)initialData.size();
+    if (!loadImage->IsCompressed())
+        numLevels_ = 0; // Request mip generation
+
+    Define(TEX_2D, loadImage->Size(), loadImage->Format(), 1, numLevels_, initialData.data());
+    // The load image will go out of scope and be deleted now
+}
+
+void Texture::ApplySampler()
+{
+    samplerDirty = false;
+
+    if (!texture)
+        return;
+
+    ForceBind();
+
+    switch (filter)
+    {
+    case FILTER_POINT:
+    case COMPARE_POINT:
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        break;
+
+    case FILTER_BILINEAR:
+    case COMPARE_BILINEAR:
+        if (numLevels < 2)
+            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        else
+            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        break;
+
+    case FILTER_ANISOTROPIC:
+    case FILTER_TRILINEAR:
+    case COMPARE_ANISOTROPIC:
+    case COMPARE_TRILINEAR:
+        if (numLevels < 2)
+            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        else
+            glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        break;
+
+    default:
+        break;
+    }
+
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, glWrapModes[address]);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, glWrapModes[address]);
+    glTexParameteri(target, GL_TEXTURE_WRAP_R, glWrapModes[address]);
+
+    glTexParameterf(target, GL_TEXTURE_MIN_LOD, minLod);
+    glTexParameterf(target, GL_TEXTURE_MAX_LOD, maxLod);
+
+#ifndef GL_ES_VERSION_3_0
+    glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, filter == FILTER_ANISOTROPIC ? maxAnisotropy : 1.0f);
+    glTexParameterfv(target, GL_TEXTURE_BORDER_COLOR, borderColor.Data());
+#endif
+
+    if (filter >= COMPARE_POINT)
+    {
+        glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(target, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    }
+    else
+        glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+}
+
+void Texture::BindExternal(uint8_t unit, uint32_t target, uint32_t texture)
+{
+    if (unit >= MAX_TEXTURE_UNITS)
+        return;
+
+    if (activeTextureUnit != unit)
+    {
+        glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
+        activeTextureUnit = unit;
+    }
+
+    if (activeTargets[unit] && activeTargets[unit] != target)
+        glBindTexture(activeTargets[unit], 0);
+
+    glBindTexture(target, texture);
+    activeTargets[unit] = texture ? target : 0;
+    boundTextures[unit] = nullptr;
 }

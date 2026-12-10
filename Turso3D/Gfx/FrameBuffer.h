@@ -2,9 +2,9 @@
 
 #pragma once
 
-#include "../Base/Object.h"
-#include "../Math/IntVector2.h"
 #include "GfxDefs.h"
+#include "../Base/RefPtr.h"
+#include "../Math/IntVector2.h"
 
 #include <vector>
 
@@ -12,15 +12,11 @@ class RenderBuffer;
 class Texture;
 
 /// Framebuffer abstraction that combines one or more color buffer and a depth buffer.
-class FrameBuffer : public RefCountedObject
+class FrameBuffer : public RefCounted
 {
-    OBJECT(TYPEID_FRAMEBUFFER, FrameBuffer);
-
 public:
     FrameBuffer();
     ~FrameBuffer();
-
-    static void Register();
 
     /// Define from renderbuffers. Either may be null.
     bool Define(RenderBuffer* colorBuffer, RenderBuffer* depthStencilBuffer);

@@ -113,6 +113,8 @@ public:
     Node* FindChild(StringHash nameHash, bool recursive = true) const;
     /// Return a node's component by typeId or null if not found. Use Drawable or Logic type to return any eligible component in category; otherwise type needs to match exactly.
     Component* GetComponent(uint32_t typeId) const;
+    /// Find first occurrence of a component in self or in child nodes. Optionally recurse into the child hierarchy if not found.
+    Component* FindComponent(uint32_t typeId, bool recursive = true) const;
     /// Return all components: drawable, physical and logic, if present.
     std::vector<Component*> Components() const;
 
@@ -152,6 +154,7 @@ public:
     template <class T> T* CreateComponent() { return static_cast<T*>(CreateComponent(T::TypeIdStatic())); }
     template <class T> void RemoveComponent() { RemoveComponent(T::TypeIdStatic()); }
     template <class T> T* GetComponent() const { return static_cast<T*>(GetComponent(T::TypeIdStatic())); }
+    template <class T> T* FindComponent(bool recursive = true) const { return static_cast<T*>(FindComponent(T::TypeIdStatic(), recursive)); }
 
 private:
     Scene* scene;

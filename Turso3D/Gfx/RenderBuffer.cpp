@@ -23,11 +23,6 @@ RenderBuffer::~RenderBuffer()
         FreeGPU();
 }
 
-void RenderBuffer::Register()
-{
-    RegisterType<RenderBuffer>();
-}
-
 bool RenderBuffer::Define(const IntVector2& size_, TextureFormat format_, int multisample_)
 {
     ZoneScoped;

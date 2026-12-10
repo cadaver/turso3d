@@ -8,8 +8,9 @@ Experimental C++ 3D / game engine technology partially based on the Urho3D codeb
 - Multithreading to speed up view preparation, as well as running physics, animation and threadable logic updates concurrently with rendering
 - Caching of static shadow maps
 - Software rasterized occlusion that works on both the octree hierarchy and individual drawables
+- Skinned instancing (not on WebGL2) and merging of billboard draws with same state
 - SSAO
-- Library integrations: Jolt for physics, Dear ImGui for UI and MojoAL for positional audio
+- Library integrations: cgltf for GLB/GLTF loading, Dear ImGui for UI, Jolt for physics, meshoptimizer for occluder model generation and MojoAL for positional audio
 - NinjaSnowWar from Urho3D ported as a C++ example game
 
 ## Building
@@ -36,6 +37,7 @@ For a web build, have the Emscripten SDK environment prepared before invoking CM
 - 5 toggle physics debug draw
 - 6 toggle occlusion debug draw
 - 7 toggle shadowmap debug draw
+- 8 toggle rendering stats
 - F toggle windowed and borderless fullscreen
 - M toggle between 4x MSAA and no MSAA
 - V toggle vsync

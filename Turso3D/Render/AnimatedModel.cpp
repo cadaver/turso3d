@@ -52,14 +52,8 @@ void AnimatedModel::Update(float deltaTime)
     if (!model)
         return;
 
-    const std::vector<ModelBone>& modelBones = model->Bones();
-
-    for (size_t i = 0; i < bones.size(); ++i)
-    {
-        Node* bone = bones[i];
-        const ModelBone& modelBone = modelBones[i];
-        bone->SetTransform(modelBone.initialPosition, modelBone.initialRotation, modelBone.initialScale);
-    }
+    for (auto it = boneResetData.begin(); it != boneResetData.end(); ++it)
+        it->node->SetTransform(it->position, it->rotation, it->scale);
 
     for (auto it = animationStates.begin(); it != animationStates.end(); ++it)
     {
@@ -153,6 +147,14 @@ void AnimatedModel::PostTransformUpdate(uint32_t threadIndex)
 
 void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result, Camera* camera)
 {
+    // If no bones, fall back to StaticModel rendering
+    uint16_t matrixDataSize = (uint16_t)bones.size() * sizeof(Matrix3x4);
+    if (!matrixDataSize)
+    {
+        StaticModel::PrepareRender(threadIndex, result, camera);
+        return;
+    }
+
     const Matrix3x4& worldTransform = scene->worldTransforms[id];
     const BoundingBox& worldBounds = scene->worldBounds[id];
 
@@ -169,7 +171,6 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
     uint32_t allocInProgress = currentFrame << 1;
     uint32_t allocComplete = (currentFrame << 1) | 1;
     uint32_t state = inSkinningAlloc.load(std::memory_order_acquire);
-    uint16_t matrixDataSize = (uint16_t)bones.size() * sizeof(Matrix3x4);
 
     if (state != allocComplete)
     {
@@ -189,10 +190,21 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
 
     scene->lastVisible[id] = currentFrame;
 
+    bool instanced = (drawableBits & DB_INSTANCED) && BatchResult::InstancedSkinning();
+
     Batch batch;
-    batch.programBits = SP_SKINNED;
-    batch.skinMatrixSize = matrixDataSize;
-    batch.skinMatrixStart = skinMatrixStart;
+    if (instanced)
+    {
+        // Alpha batches are rendered as single instances, converted later by View. Until then they hold the skin matrix start index
+        batch.programBits = SP_SKINNED_INSTANCED;
+        batch.skinMatrixStart = skinMatrixStart / sizeof(Matrix3x4);
+    }
+    else
+    {
+        batch.programBits = SP_SKINNED;
+        batch.skinMatrixSize = matrixDataSize;
+        batch.skinMatrixStart = skinMatrixStart;
+    }
 
     for (uint32_t i = 0; i < batches.Size(); ++i)
     {
@@ -201,10 +213,15 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
 
         if (opaquePass)
         {
-            batch.pass = opaquePass;
-            batch.geometry = batches[i].geometry;
-            batch.distance = distance;
-            result.AddOpaqueBatch(batch);
+            if (instanced)
+                result.AddSkinnedGroupBatch(result.FindSkinnedGroup(opaquePass, batches[i].geometry), batch.skinMatrixStart, distance / camera->FarClip());
+            else
+            {
+                batch.pass = opaquePass;
+                batch.geometry = batches[i].geometry;
+                batch.CalculateSortKey(material->SortGroup(), distance / camera->FarClip());
+                result.AddOpaqueBatch(batch);
+            }
         }
         else
         {
@@ -220,8 +237,16 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
     }
 }
 
-void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& result, Camera* camera)
+void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& result, Camera* camera, Camera* shadowCamera)
 {
+    // If no bones, fall back to StaticModel rendering
+    uint16_t matrixDataSize = (uint16_t)bones.size() * sizeof(Matrix3x4);
+    if (!matrixDataSize)
+    {
+        StaticModel::PrepareShadowRender(threadIndex, result, camera, shadowCamera);
+        return;
+    }
+
     // Max. distance is not checked. Instead small caster culling is done separately by the light
     Vector3 center = scene->worldBounds[id].Center();
 
@@ -233,7 +258,6 @@ void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& resul
     uint32_t allocInProgress = currentFrame << 1;
     uint32_t allocComplete = (currentFrame << 1) | 1;
     uint32_t state = inSkinningAlloc.load(std::memory_order_acquire);
-    uint16_t matrixDataSize = (uint16_t)bones.size() * sizeof(Matrix3x4);
 
     if (state != allocComplete)
     {
@@ -251,6 +275,8 @@ void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& resul
         }
     }
 
+    bool instanced = (drawableBits & DB_INSTANCED) && BatchResult::InstancedSkinning();
+
     Batch batch;
     batch.programBits = SP_SKINNED;
     batch.skinMatrixSize = matrixDataSize;
@@ -266,10 +292,16 @@ void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& resul
 
         if (opaquePass)
         {
-            batch.pass = opaquePass;
-            batch.geometry = batches[i].geometry;
-            batch.distance = sortDistance;
-            result.AddOpaqueBatch(batch);
+            // Shadow and main view instances refer to the same skin matrices, which are uploaded once per frame
+            if (instanced)
+                result.AddSkinnedGroupBatch(result.FindSkinnedGroup(opaquePass, batches[i].geometry), skinMatrixStart / sizeof(Matrix3x4), sortDistance / shadowCamera->FarClip());
+            else
+            {
+                batch.pass = opaquePass;
+                batch.geometry = batches[i].geometry;
+                batch.CalculateSortKey(material->SortGroup(), sortDistance / shadowCamera->FarClip());
+                result.AddOpaqueBatch(batch);
+            }
         }
     }
 }
@@ -281,17 +313,17 @@ void AnimatedModel::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, fl
         RaycastResult res;
         res.distance = M_MAX_FLOAT;
 
-        // Perform raycast against each bone in its local space
-        const std::vector<ModelBone>& modelBones = model->Bones();
+        const std::vector<SkinBoneData>& skinData = model->SkinData();
 
+        // Perform raycast against each bone in its local space
         for (size_t i = 0; i < bones.size(); ++i)
         {
-            if (!modelBones[i].useBounds)
+            if (!bones[i] || skinData[i].bounds.min.x >= M_MAX_FLOAT)
                 continue;
 
             const Matrix3x4& transform = bones[i]->WorldTransform();
             Ray localRay = ray.Transformed(transform.Inverse());
-            float localDistance = localRay.HitDistance(modelBones[i].bounds);
+            float localDistance = localRay.HitDistance(skinData[i].bounds);
 
             if (localDistance < M_MAX_FLOAT)
             {
@@ -323,9 +355,8 @@ void AnimatedModel::RenderDebug(DebugRenderer* debug) const
     for (size_t i = 0; i < bones.size(); ++i)
     {
         // Skip the root bone, as it has no sensible connection point
-        Node* bone = bones[i];
-        if (bone != rootBone)
-            debug->AddLine(bone->WorldPosition(), bone->Parent()->WorldPosition(), Color::WHITE, false);
+        if (bones[i] && bones[i] != rootBone)
+            debug->AddLine(bones[i]->WorldPosition(), bones[i]->Parent()->WorldPosition(), Color::WHITE, false);
     }
 }
 
@@ -340,13 +371,12 @@ void AnimatedModel::UpdateBounds()
 
     // Use a temp box to make sure other threads don't see a work-in-progress
     BoundingBox tempBounds;
+    const SkinBoneData* skinData = model->SkinData().data();
 
-    const std::vector<ModelBone>& modelBones = model->Bones();
     for (size_t i = 0; i < bones.size(); ++i)
     {
-        const ModelBone& modelBone = modelBones[i];
-        if (modelBone.useBounds)
-            tempBounds.Merge(modelBone.bounds.Transformed(bones[i]->WorldTransform()));
+        if (bones[i] && skinData[i].bounds.min.x < M_MAX_FLOAT)
+            tempBounds.Merge(skinData[i].bounds.Transformed(bones[i]->WorldTransform()));
     }
 
     scene->worldBounds[id] = tempBounds;
@@ -360,19 +390,14 @@ void AnimatedModel::CheckUpdateSkinning(uint32_t threadIndex)
 
     uint32_t currentFrame = Gfx::CurrentFrame();
     bool skinningUpdated = false;
-
-    const std::vector<ModelBone>& modelBones = model->Bones();
-
+    const SkinBoneData* skinData = model->SkinData().data();
+    
     // Check if bones have moved, update skinning as necessary
     for (size_t i = 0; i < bones.size(); ++i)
     {
-        Node* bone = bones[i];
-
-        if (IsFrameNewer(bone->LastUpdateFrame(), lastSkinningUpdateFrame))
+        if (bones[i] && IsFrameNewer(bones[i]->LastUpdateFrame(), lastSkinningUpdateFrame))
         {
-            const Matrix3x4& worldTransform = bone->WorldTransform();
-            const ModelBone& modelBone = modelBones[i];
-            skinMatrices[i] = worldTransform * modelBone.offsetMatrix;
+            skinMatrices[i] = bones[i]->WorldTransform() * skinData[i].offsetMatrix;
             skinningUpdated = true;
         }
     }
@@ -402,52 +427,74 @@ void AnimatedModel::CreateBones()
         return;
     }
 
-    const std::vector<ModelBone>& modelBones = model->Bones();
-    if (bones.size() != modelBones.size())
+    const std::vector<SkinBoneData>& skinData = model->SkinData();
+    size_t numBones = Min(skinData.size(), MAX_BONES);
+    if (bones.size() && bones.size() != numBones)
         RemoveBones();
 
-    size_t numBones = modelBones.size();
-    if (numBones > MAX_BONES)
-        numBones = MAX_BONES;
-
-    skinMatrices = new Matrix3x4[numBones];
     bones.resize(numBones);
+    skinMatrices = new Matrix3x4[numBones];
+    boneResetData.clear();
+    rootBone = nullptr;
 
-    Node* node = GetNode();
-
-    // Try to find each existing bone from scene hierarchy, if not found create new
     for (size_t i = 0; i < numBones; ++i)
-    {
-        const ModelBone& modelBone = modelBones[i];
-        bones[i] = node->FindChild(modelBone.nameHash);
+        bones[i] = nullptr;
+    
+    if (numBones)
+        CreateBonesRecursive(model->Skeleton(), GetNode(), model->SkinIndices());
+}
 
-        if (!bones[i])
-        {
-            bones[i] = node->CreateChild(modelBone.name);
-            bones[i]->SetTransform(modelBone.initialPosition, modelBone.initialRotation, modelBone.initialScale);
-        }
+void AnimatedModel::CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent, const SkinIndexMap& skinIndices)
+{
+    // Try to find each bone node from the scene hierarchy
+    // First try as a direct as a child node (e.g. a single model after scene load)
+    Node* boneNode = parent->FindChild(boneDesc.name);
+
+    // If searching for the root bone and has a parent, also check either the parent (GLTF instantiation)
+    // or a direct child of the parent (manual multiple piece model instantiation either as a child or sibling
+    if (!boneNode && !rootBone)
+    {
+        Node* modelParent = GetNode()->Parent();
+        if (modelParent && modelParent->Name() == boneDesc.name)
+            boneNode = modelParent;
+        else if (modelParent)
+            boneNode = modelParent->FindChild(boneDesc.name);
     }
 
-    // Loop through bones again to set the correct parents
-    for (size_t i = 0; i < numBones; ++i)
+    // Finally if not found, create now
+    if (!boneNode)
     {
-        const ModelBone& modelBone = modelBones[i];
-        // Parent index may be out of range if bone count was clamped to the maximum
-        if (modelBone.parentIndex == i)
-            rootBone = bones[i];
-        else if (modelBone.parentIndex < numBones)
-            bones[i]->SetParent(bones[modelBone.parentIndex]);
+        boneNode = parent->CreateChild(boneDesc.name);
+        boneNode->SetTransform(boneDesc.position, boneDesc.rotation, boneDesc.scale);
     }
+
+    // If bone node has skinning index, store it
+    auto sIt = skinIndices.find(boneNode->NameHash());
+    if (sIt != skinIndices.end())
+        bones[sIt->second] = boneNode;
+
+    if (!rootBone)
+        rootBone = boneNode;
+
+    // Store reset data for all bone nodes
+    BoneResetData resetData;
+    resetData.node = boneNode;
+    resetData.position = boneDesc.position;
+    resetData.rotation = boneDesc.rotation;
+    resetData.scale = boneDesc.scale;
+    boneResetData.push_back(resetData);
+
+    for (auto it = boneDesc.children.begin(); it != boneDesc.children.end(); ++it)
+        CreateBonesRecursive(*it, boneNode, skinIndices);
 }
 
 void AnimatedModel::RemoveBones()
 {
-    if (rootBone)
-    {
+    // Only remove the skeleton if this AnimatedModel created it as a direct child
+    if (rootBone && rootBone->Parent() == GetNode())
         rootBone->RemoveSelf();
-        rootBone = nullptr;
-    }
 
+    rootBone = nullptr;
     bones.clear();
     skinMatrices.Reset();
 }

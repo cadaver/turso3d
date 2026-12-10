@@ -2,15 +2,23 @@
 
 #include "Cache.h"
 #include "Resource.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/File.h"
 #include "../IO/FS.h"
 #include "../IO/Log.h"
 
-namespace Cache
-{
+#include <algorithm>
+#include <mutex>
 
+static std::mutex resourceMutex;
 static std::vector<std::string> searchDirs;
 static std::vector<std::map<std::string, RefPtr<Resource> > > resources;
+
+// Placeholder to recognize when a resource load is ongoing from another thread
+static Resource dummyResource;
+
+namespace Cache
+{
 
 bool AddSearchDir(const std::string& pathName, bool addFirst)
 {
@@ -23,11 +31,8 @@ bool AddSearchDir(const std::string& pathName, bool addFirst)
     std::string fixedPath = SanitateDirName(pathName);
 
     // Check that the same path does not already exist
-    for (size_t i = 0; i < searchDirs.size(); ++i)
-    {
-        if (searchDirs[i] == fixedPath)
-            return true;
-    }
+    if (std::find(searchDirs.begin(), searchDirs.end(), fixedPath) != searchDirs.end())
+        return true;
 
     if (addFirst)
         searchDirs.insert(searchDirs.begin(), fixedPath);
@@ -43,14 +48,11 @@ void RemoveSearchDir(const std::string& pathName)
     // Convert path to absolute
     std::string fixedPath = SanitateDirName(pathName);
 
-    for (size_t i = 0; i < searchDirs.size(); ++i)
+    auto it = std::find(searchDirs.begin(), searchDirs.end(), fixedPath);
+    if (it != searchDirs.end())
     {
-        if (searchDirs[i] == fixedPath)
-        {
-            searchDirs.erase(searchDirs.begin() + i);
-            LOGINFO("Removed resource directory " + fixedPath);
-            return;
-        }
+        searchDirs.erase(it);
+        LOGINFO("Removed resource directory " + fixedPath);
     }
 }
 
@@ -59,28 +61,35 @@ const std::vector<std::string>& SearchDirs()
     return searchDirs;
 }
 
-
 static Resource* GetInternal(uint32_t typeId, const std::string& name, bool& found)
 {
     found = false;
 
-    if (typeId >= resources.size())
-        return nullptr;
-
-    auto it = resources[typeId].find(name);
-    if (it != resources[typeId].end())
     {
-        found = true;
-        return it->second;
+        std::lock_guard<std::mutex> lock(resourceMutex);
+
+        if (typeId >= resources.size())
+            return nullptr;
+
+        auto it = resources[typeId].find(name);
+        if (it != resources[typeId].end())
+        {
+            found = true;
+            return it->second;
+        }
     }
 
     std::string sanitatedName = SanitateFileName(name);
 
-    it = resources[typeId].find(sanitatedName);
-    if (it != resources[typeId].end())
     {
-        found = true;
-        return it->second;
+        std::lock_guard<std::mutex> lock(resourceMutex);
+    
+        auto it = resources[typeId].find(sanitatedName);
+        if (it != resources[typeId].end())
+        {
+            found = true;
+            return it->second;
+        }
     }
 
     return nullptr;
@@ -88,13 +97,23 @@ static Resource* GetInternal(uint32_t typeId, const std::string& name, bool& fou
 
 Resource* Load(uint32_t typeId, const std::string& name)
 {
-    bool found;
-    Resource* existing = GetInternal(typeId, name, found);
-    if (found)
-        return existing;
+    // Load the parent GLTF container first for requests from inside it
+    size_t hashPos = name.find("#");
+    if (hashPos != std::string::npos && (typeId == TYPEID_MODEL || typeId == TYPEID_ANIMATION || typeId == TYPEID_MATERIAL || typeId == TYPEID_TEXTURE))
+        Load(TYPEID_GLTFFILE, name.substr(0, hashPos));
 
-    if (typeId >= resources.size())
-        resources.resize(typeId + 1);
+    for (;;)
+    {
+        bool found;
+        Resource* existing = GetInternal(typeId, name, found);
+        if (!found)
+            break;
+        if (existing != &dummyResource)
+            return existing;
+
+        // Load in progress; dummy resource will be replaced once done
+        SleepMSec(1);
+    }
 
     std::string sanitatedName = SanitateFileName(name);
     if (sanitatedName.empty())
@@ -103,21 +122,45 @@ Resource* Load(uint32_t typeId, const std::string& name)
     AutoPtr<Stream> file = Open(sanitatedName);
     if (file)
     {
+        // Resource allocators are threadsafe
         Resource* newResource = static_cast<Resource*>(Object::Allocate(typeId));
         if (!newResource)
             return nullptr;
         newResource->SetName(sanitatedName);
 
+        {
+            std::lock_guard<std::mutex> lock(resourceMutex);
+
+            if (typeId >= resources.size())
+                resources.resize(typeId + 1);
+
+            // Make sure the dummy ref will never be released through RefPtr
+            if (!dummyResource.Refs())
+                dummyResource.AddRef();
+
+            // Mark load in progress
+            resources[typeId][sanitatedName] = &dummyResource;
+        }
+
         LOGDEBUGF("Loading resource %s", newResource->Name().c_str());
         if (!newResource->Load(file))
             LOGERRORF("Failed to load resource %s", newResource->Name().c_str());
         
-        resources[typeId][sanitatedName] = newResource;
+        {
+            std::lock_guard<std::mutex> lock(resourceMutex);
+            resources[typeId][sanitatedName] = newResource;
+        }
+
         return newResource;
     }
     else
     {
+        std::lock_guard<std::mutex> lock(resourceMutex);
+        
         // Store null resource to fail faster next time and not repeat error messages
+        if (typeId >= resources.size())
+            resources.resize(typeId + 1);
+
         resources[typeId][sanitatedName] = nullptr;
     }
 
@@ -134,15 +177,19 @@ std::vector<Resource*> ResourcesByType(uint32_t typeId)
 {
     std::vector<Resource*> ret;
 
-    if (resources.size() > typeId)
     {
-        for (auto it = resources[typeId].begin(); it != resources[typeId].end(); ++it)
+        std::lock_guard<std::mutex> lock(resourceMutex);
+        
+        if (resources.size() > typeId)
         {
-            if (it->second)
-                ret.push_back(it->second);
+            for (auto it = resources[typeId].begin(); it != resources[typeId].end(); ++it)
+            {
+                if (it->second)
+                    ret.push_back(it->second);
+            }
         }
     }
-
+     
     return ret;
 }
 
@@ -151,33 +198,52 @@ bool Store(Resource* resource)
     if (!resource || resource->Name().empty())
         return false;
 
-    if (resource->TypeId() >= resources.size())
-        resources.resize(resource->TypeId() + 1);
+    {
+        std::lock_guard<std::mutex> lock(resourceMutex);
 
-    auto& resMap = resources[resource->TypeId()];
-    resMap[resource->Name()] = resource;
+        if (resource->TypeId() >= resources.size())
+            resources.resize(resource->TypeId() + 1);
 
+        resources[resource->TypeId()][resource->Name()] = resource;
+    }
+
+    LOGDEBUGF("Stored manually created resource %s", resource->Name().c_str());
     return true;
 }
 
 bool Free(Resource* resource)
 {
-    if (!resource || resource->TypeId() >= resources.size())
+    if (!resource)
         return false;
 
-    auto& resMap = resources[resource->TypeId()];
-    auto it = resMap.find(resource->Name());
-    if (it != resMap.end())
+    // Resource freeing may trigger GPU object destruction, so is safe only from the main thread. Guard the resource map with mutex so that new resources can be loaded simultaneously.
+    assert(IsMainThread());
+
     {
-        resMap.erase(it);
-        return true;
+        std::lock_guard<std::mutex> lock(resourceMutex);
+
+        if (resource->TypeId() >= resources.size())
+            return false;
+
+        auto& resMap = resources[resource->TypeId()];
+        auto it = resMap.find(resource->Name());
+        if (it != resMap.end())
+        {
+            resMap.erase(it);
+            return true;
+        }
+        else
+            return false;
     }
-    else
-        return false;
 }
 
 bool Free(uint32_t typeId, const std::string& partialName)
 {
+    // Resource freeing may trigger GPU object destruction, so is safe only from the main thread. Guard the resource map with mutex so that resources can be loaded simultaneously.
+    assert(IsMainThread());
+
+    std::lock_guard<std::mutex> lock(resourceMutex);
+
     if (typeId >= resources.size())
         return false;
 
@@ -197,6 +263,23 @@ bool Free(uint32_t typeId, const std::string& partialName)
     }
 
     return unloaded;
+}
+
+void ClearFailed()
+{
+    std::lock_guard<std::mutex> lock(resourceMutex);
+
+    for (size_t i = TYPEID_RESOURCE; i < resources.size(); ++i)
+    {
+        auto& resMap = resources[i];
+        
+        for (auto it = resMap.begin(); it != resMap.end();)
+        {
+            auto current = it++;
+            if (!current->second)
+                resMap.erase(current);
+        }
+    }
 }
 
 void Uninit()

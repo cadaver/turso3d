@@ -50,7 +50,8 @@ public:
 
     static void Register();
 
-    bool Load(Stream& source) override;
+    bool Load(Stream& src) override;
+    bool Save(Stream& dest) override;
     
     void SetAnimationName(const std::string& name);
     void SetLength(float length);
@@ -60,7 +61,6 @@ public:
     void RemoveAllTracks();
 
     const std::string& AnimationName() const { return animationName; }
-    StringHash AnimationNameHash() const { return animationNameHash; }
     float Length() const { return length; }
     const std::map<StringHash, AnimationTrack>& Tracks() const { return tracks; }
     size_t NumTracks() const { return tracks.size(); }
