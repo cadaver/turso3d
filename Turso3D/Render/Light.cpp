@@ -297,6 +297,17 @@ uint32_t Light::ShadowTextureIndex() const
     return lightType == LIGHT_DIRECTIONAL ? SM_CASCADE : SM_ATLAS;
 }
 
+uint32_t Light::NumActiveShadowViews() const
+{
+    uint32_t ret = 0;
+    for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
+    {
+        if (it->render)
+            ++ret;
+    }
+    return ret;
+}
+
 void Light::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance_) const
 {
     if (lightType == LIGHT_SPOT)

@@ -254,7 +254,6 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     Tasks::Complete();
 
     stats.lights = (uint32_t)lights.size() + (dirLight ? 1 : 0);
-    stats.visibleShadowViews = (uint32_t)shadowViews.size();
 }
 
 void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
@@ -538,11 +537,15 @@ void View::FinalizeLights()
     if (lights.size())
         Tasks::Queue(cullLightsTasks.size(), reinterpret_cast<Task**>(cullLightsTasks.data()));
 
+    stats.visibleShadowViews = 0;
+
     // Allocate shadow maps and finalize light data; data indexing starts at 1 as 0 is "no light"
     // Also store shadow views for per-object data copying and rendering
     // Note: views must be processed regardless of whether shadow rendering happens, to ensure no per-object data copies (skin matrices) are missed
     if (dirLight)
     {
+        // Get visible shadow view stats before finalization, which may drop them due to e.g. shadowcasters being static
+        stats.visibleShadowViews += dirLight->NumActiveShadowViews();
         dirLight->FinalizeShadowViews();
         std::vector<ShadowView>& views = dirLight->ShadowViews();
         for (auto it = views.begin(); it != views.end(); ++it)
@@ -552,6 +555,7 @@ void View::FinalizeLights()
     for (size_t i = 0; i < lights.size(); ++i)
     {
         Light* light = lights[i];
+        stats.visibleShadowViews += light->NumActiveShadowViews();
         light->FinalizeShadowViews();
         light->FillData(lightData[i + 1]);
         std::vector<ShadowView>& views = light->ShadowViews();

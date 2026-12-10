@@ -142,6 +142,8 @@ public:
     Sphere WorldSphere() const;
     /// Return which ShadowMap texture the light renders to.
     uint32_t ShadowTextureIndex() const;
+    /// Return number of shadow views that are visible in main frustum and assumed to render. It will be corrected after FinalizeShadowViews().
+    uint32_t NumActiveShadowViews() const;
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& result, Camera* camera) override;
