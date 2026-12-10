@@ -253,7 +253,7 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     FinalizeBatches();
     Tasks::Complete();
 
-    stats.lights = (uint32_t)lights.size() + dirLight ? 1 : 0;
+    stats.lights = (uint32_t)lights.size() + (dirLight ? 1 : 0);
     stats.visibleShadowViews = (uint32_t)shadowViews.size();
 }
 

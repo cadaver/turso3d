@@ -655,8 +655,8 @@ static void GenerateTangents(uint8_t* vertexData, size_t vertexSize, size_t posi
     std::vector<Vector3> uDirs(numVertices, Vector3::ZERO);
     std::vector<Vector3> vDirs(numVertices, Vector3::ZERO);
 
-    auto readVector3 = [&](size_t vertex, size_t offset) { Vector3 ret; memcpy(&ret, vertexData + vertex * vertexSize + offset, sizeof(Vector3)); return ret; };
-    auto readVector2 = [&](size_t vertex, size_t offset) { Vector2 ret; memcpy(&ret, vertexData + vertex * vertexSize + offset, sizeof(Vector2)); return ret; };
+    auto readVector3 = [&](size_t vertex, size_t offset) { Vector3 ret; memcpy((void*)&ret, vertexData + vertex * vertexSize + offset, sizeof(Vector3)); return ret; };
+    auto readVector2 = [&](size_t vertex, size_t offset) { Vector2 ret; memcpy((void*)&ret, vertexData + vertex * vertexSize + offset, sizeof(Vector2)); return ret; };
 
     for (size_t i = 0; i + 2 < numIndices; i += 3)
     {
