@@ -57,8 +57,6 @@ void BillboardSet::SetNumBillboards(uint32_t num)
     geometry.drawCount = 0;
     bounds.Undefine();
 
-    // The GPU buffer contents are now undefined, so ensure an upload happens on next visible frame
-    SetDrawableBit(DB_HASNEWDATA, false);
     Update();
 }
 
