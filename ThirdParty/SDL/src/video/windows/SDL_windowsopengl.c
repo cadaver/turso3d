@@ -796,8 +796,8 @@ SDL_GLContext WIN_GL_CreateContext(SDL_VideoDevice *_this, SDL_Window *window)
         }
 
         // Turso3D hack: detect Intel and convert core profile to compatibility
-        //if (strstr((const char *)glGetString(GL_VENDOR), "Intel") != NULL)
-        //    is_intel = true;
+        if (strstr((const char *)glGetString(GL_VENDOR), "Intel") != NULL)
+            is_intel = true;
 
         wglCreateContextAttribsARB =
             (PFNWGLCREATECONTEXTATTRIBSARBPROC)_this->gl_data->wglGetProcAddress("wglCreateContextAttribsARB");
