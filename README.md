@@ -1,6 +1,6 @@
 # Turso3D
 
-Experimental C++ 3D / game engine technology partially based on the Urho3D codebase. Expected to remain in an immature or "toy" state for the time being. Development including library integrations and editor assisted by Claude Opus 5.5.
+Experimental C++ 3D / game engine technology partially based on the Urho3D codebase. Expected to remain in an immature or "toy" state for the time being. Development including some library integrations and editor assisted by Claude Opus 5.5.
 
 - OpenGL 3.3 (WebGL2 on web build) / SDL3
 - Forward+ rendering, currently up to 255 lights in view

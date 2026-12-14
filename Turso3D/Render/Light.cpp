@@ -106,11 +106,12 @@ Light::Light() :
     shadowQuantize(DEFAULT_SHADOW_QUANTIZE),
     shadowMinView(DEFAULT_SHADOW_MIN_VIEW),
     shadowCullSize(DEFAULT_SHADOW_CULL_SIZE),
-    shadowDepthBias(DEFAULT_SHADOW_DEPTH_BIAS),
-    shadowSlopeScaleBias(DEFAULT_SHADOW_SLOPESCALE_BIAS),
+    depthBias(DEFAULT_SHADOW_DEPTH_BIAS),
+    slopeScaleBias(DEFAULT_SHADOW_SLOPESCALE_BIAS),
     shadowMap(nullptr),
     shadowTexture(nullptr)
 {
+    SetDrawableBit(DB_NONUNIFORM_FOCUS, true);
 }
 
 void Light::Register()
@@ -126,12 +127,13 @@ void Light::Register()
     RegisterAttribute("shadowFadeStart", &Light::ShadowFadeStart, &Light::SetShadowFadeStart, DEFAULT_FADE_START)->SetRange(0.0f, 1.0f);
     RegisterAttribute("shadowSplitDistance", &Light::ShadowSplitDistance, &Light::SetShadowSplitDistance, DEFAULT_SHADOW_SPLIT_DISTANCE);
     RegisterAttribute("shadowMaxDistance", &Light::ShadowMaxDistance, &Light::SetShadowMaxDistance, DEFAULT_SHADOW_MAX_DISTANCE);
-    RegisterAttribute("shadowMaxStrength", &Light::ShadowMaxStrength, &Light::SetShadowMaxStrength, DEFAULT_SHADOW_MAX_STRENGTH)->SetRange(0.0f, 1.0f);
+    RegisterAttribute("shadowStrength", &Light::ShadowMaxStrength, &Light::SetShadowMaxStrength, DEFAULT_SHADOW_MAX_STRENGTH)->SetRange(0.0f, 1.0f);
     RegisterAttribute("shadowQuantize", &Light::ShadowQuantize, &Light::SetShadowQuantize, DEFAULT_SHADOW_QUANTIZE);
     RegisterAttribute("shadowMinView", &Light::ShadowMinView, &Light::SetShadowMinView, DEFAULT_SHADOW_MIN_VIEW);
     RegisterAttribute("shadowCullSize", &Light::ShadowCullSize, &Light::SetShadowCullSize, DEFAULT_SHADOW_CULL_SIZE);
-    RegisterAttribute("shadowDepthBias", &Light::ShadowDepthBias, &Light::SetShadowDepthBias, DEFAULT_SHADOW_DEPTH_BIAS);
-    RegisterAttribute("shadowSlopeScaleBias", &Light::ShadowSlopeScaleBias, &Light::SetShadowSlopeScaleBias, DEFAULT_SHADOW_SLOPESCALE_BIAS);
+    RegisterAttribute("depthBias", &Light::DepthBias, &Light::SetDepthBias, DEFAULT_SHADOW_DEPTH_BIAS);
+    RegisterAttribute("slopeScaleBias", &Light::SlopeScaleBias, &Light::SetSlopeScaleBias, DEFAULT_SHADOW_SLOPESCALE_BIAS);
+    RegisterAttribute("nonuniformFocus", &Light::NonuniformFocus, &Light::SetNonuniformFocus, true);
 }
 
 void Light::SetLightType(LightType type)
@@ -214,14 +216,19 @@ void Light::SetShadowCullSize(float size)
     shadowCullSize = Max(size, 0.0f);
 }
 
-void Light::SetShadowDepthBias(float bias)
+void Light::SetNonuniformFocus(bool enable)
 {
-    shadowDepthBias = Max(bias, 0.0f);
+    SetDrawableBit(DB_NONUNIFORM_FOCUS, enable);
 }
 
-void Light::SetShadowSlopeScaleBias(float bias)
+void Light::SetDepthBias(float bias)
 {
-    shadowSlopeScaleBias = Max(bias, 0.0f);
+    depthBias = Max(bias, 0.0f);
+}
+
+void Light::SetSlopeScaleBias(float bias)
+{
+    slopeScaleBias = Max(bias, 0.0f);
 }
 
 Color Light::EffectiveColor() const
@@ -494,10 +501,12 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiver
 
             Vector3 center = shadowBox.Center();
             Vector3 boxSize = shadowBox.Size();
-            // Final shadow map size is not known yet, estimate from the cascade texture size
+            Vector2 size;
             float texels = (float)shadowTexture->Height();
-            float maxDimension = DirShadowViewSize(Max(boxSize.x, boxSize.y), texels);
-            Vector2 size(maxDimension, maxDimension);
+            if (drawableBits & DB_NONUNIFORM_FOCUS)
+                size = Vector2(DirShadowViewSize(boxSize.x, texels), DirShadowViewSize(boxSize.y, texels));
+            else
+                size.x = size.y = DirShadowViewSize(Max(boxSize.x, boxSize.y), texels);
 
             view.shadowCamera.SetOrthoSize(size);
             view.shadowCamera.SetZoom(1.0f);
@@ -506,10 +515,13 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiver
             Vector3 adjust(center.x, center.y, 0.0f);
             view.shadowCamera.Translate(shadowCameraRot * adjust);
 
-            // Store the shadowcaster collection rect in light rotated space for focusing and cascade selection later
-            Vector3 rotatedPos = shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition();
-            view.collectMin = Vector2(rotatedPos.x, rotatedPos.y) - 0.5f * size;
-            view.collectMax = Vector2(rotatedPos.x, rotatedPos.y) + 0.5f * size;
+            // Snap to whole texels
+            float invSize = 1.0f / texels;
+            Vector3 viewPos(shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition());
+            Vector2 texelSize(size.x * invSize, size.y * invSize);
+            viewPos.x -= fmodf(viewPos.x, texelSize.x);
+            viewPos.y -= fmodf(viewPos.y, texelSize.y);
+            view.shadowCamera.SetWorldTransform(shadowCameraRot * viewPos, shadowCameraRot);
         }
         break;
 
@@ -613,54 +625,21 @@ void Light::FinalizeShadowViews()
                 if (i & 1)
                     topLeft.x += actualShadowMapSize;
                 view.viewport = IntRect(topLeft.x, topLeft.y, topLeft.x + actualShadowMapSize, topLeft.y + actualShadowMapSize);
-
+            
+                // Calculate the UV rect where the cascade is valid for sampling, shrunk by a margin to keep the filter footprint inside the viewport
                 Quaternion shadowCameraRot = view.shadowCamera.WorldRotation();
-                Vector3 viewPos(shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition());
-                Vector2 size(view.shadowCamera.OrthoSize() * view.shadowCamera.AspectRatio(), view.shadowCamera.OrthoSize());
 
-                // Focus on the shadowcasters: receivers outside their light space XY extents can not be in shadow
-                Matrix3 lightRot = shadowCameraRot.Inverse().RotationMatrix();
-                Vector2 casterMin(M_MAX_FLOAT, M_MAX_FLOAT);
-                Vector2 casterMax(-M_MAX_FLOAT, -M_MAX_FLOAT);
+                float width = (float)shadowTexture->Width();
+                float height = (float)shadowTexture->Height();
+                float marginX = DIR_SHADOW_UV_MARGIN / width;
+                float marginY = DIR_SHADOW_UV_MARGIN / height;
 
-                for (auto it = view.drawables.begin(); it != view.drawables.end(); ++it)
-                {
-                    const BoundingBox& box = scene->worldBounds[(*it)->Id()];
-                    Vector3 center = lightRot * box.Center();
-                    Vector3 halfExt = box.HalfSize();
-                    float hx = Abs(lightRot.m00) * halfExt.x + Abs(lightRot.m01) * halfExt.y + Abs(lightRot.m02) * halfExt.z;
-                    float hy = Abs(lightRot.m10) * halfExt.x + Abs(lightRot.m11) * halfExt.y + Abs(lightRot.m12) * halfExt.z;
-                    casterMin.x = Min(casterMin.x, center.x - hx);
-                    casterMin.y = Min(casterMin.y, center.y - hy);
-                    casterMax.x = Max(casterMax.x, center.x + hx);
-                    casterMax.y = Max(casterMax.y, center.y + hy);
-                }
-
-                Vector2 focusMin(Max(casterMin.x, view.collectMin.x), Max(casterMin.y, view.collectMin.y));
-                Vector2 focusMax(Min(casterMax.x, view.collectMax.x), Min(casterMax.y, view.collectMax.y));
-
-                // Shrink the view per axis only if the quantized size becomes smaller, to not lose resolution from padding & quantization
-                float texels = (float)actualShadowMapSize;
-                float focusSize = DirShadowViewSize(Max(Max(focusMax.x - focusMin.x, 0.0f), Max(focusMax.y - focusMin.y, 0.0f)), texels);
-                if (focusSize < size.x)
-                {
-                    size.x = focusSize;
-                    viewPos.x = 0.5f * (focusMin.x + focusMax.x);
-                }
-                if (focusSize < size.y)
-                {
-                    size.y = focusSize;
-                    viewPos.y = 0.5f * (focusMin.y + focusMax.y);
-                }
-
-                // Snap to whole texels
-                float invSize = 1.0f / actualShadowMapSize;
-                Vector2 texelSize(size.x * invSize, size.y * invSize);
-                viewPos.x -= fmodf(viewPos.x, texelSize.x);
-                viewPos.y -= fmodf(viewPos.y, texelSize.y);
-
-                view.shadowCamera.SetOrthoSize(size);
-                view.shadowCamera.SetWorldTransform(shadowCameraRot * viewPos, shadowCameraRot);
+                view.uvRect = Vector4(
+                    (float)view.viewport.left / width + marginX,
+                    (height - (float)view.viewport.bottom) / height + marginY,
+                    (float)view.viewport.right / width - marginX,
+                    (height - (float)view.viewport.top) / height - marginY
+                );
             }
             break;
 
@@ -726,27 +705,6 @@ void Light::FinalizeShadowViews()
             // If not going to render, restore the old shadow matrix
             view.shadowMatrix = oldShadowMatrix;
             view.render = false;
-        }
-
-        // For directional light, calculate the UV rect where the cascade is valid for sampling: the intersection of the shadowcaster collection rect
-        // and the cascade viewport, shrunk by a margin to keep the filter footprint inside the viewport
-        if (lightType == LIGHT_DIRECTIONAL)
-        {
-            Quaternion shadowCameraRot = view.shadowCamera.WorldRotation();
-            Vector4 p0 = view.shadowMatrix * Vector4(shadowCameraRot * Vector3(view.collectMin, 0.0f), 1.0f);
-            Vector4 p1 = view.shadowMatrix * Vector4(shadowCameraRot * Vector3(view.collectMax, 0.0f), 1.0f);
-
-            float width = (float)shadowTexture->Width();
-            float height = (float)shadowTexture->Height();
-            float marginX = DIR_SHADOW_UV_MARGIN / width;
-            float marginY = DIR_SHADOW_UV_MARGIN / height;
-
-            view.uvRect = Vector4(
-                Max(Min(p0.x, p1.x), (float)view.viewport.left / width + marginX),
-                Max(Min(p0.y, p1.y), (height - (float)view.viewport.bottom) / height + marginY),
-                Min(Max(p0.x, p1.x), (float)view.viewport.right / width - marginX),
-                Min(Max(p0.y, p1.y), (height - (float)view.viewport.top) / height - marginY)
-            );
         }
     }
 }

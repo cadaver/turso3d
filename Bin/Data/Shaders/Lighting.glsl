@@ -77,20 +77,13 @@ float GetDirLightShadow(vec4 worldPos)
     if (shadowParameters.z < 1.0 && worldPos.w < shadowFade.x)
     {
         // Select the cascade by whether the position is inside its valid UV rect, preferring the near cascade.
-        // Outside both, the position is not covered by any shadowcaster
         vec4 shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[0];
         bool inside = IsInsideShadowRect(shadowPos, dirLightShadowRects[0]);
         if (!inside)
-        {
             shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[1];
-            inside = IsInsideShadowRect(shadowPos, dirLightShadowRects[1]);
-        }
 
-        if (inside)
-        {
-            float fade = shadowParameters.z + clamp((worldPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
-            return clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
-        }
+        float fade = shadowParameters.z + clamp((worldPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
+        return clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
     }
 
     return 1.0;

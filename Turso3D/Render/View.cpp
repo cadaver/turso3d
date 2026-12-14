@@ -304,7 +304,7 @@ void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
         Gfx::SetFrameBuffer(&shadowMap->buffers[light->ShadowTextureIndex()]);
         Gfx::Clear(false, true, view->viewport);
         Gfx::SetViewport(view->viewport);
-        Gfx::SetDepthBias(depthBiasMul * light->ShadowDepthBias(), slopeScaleBiasMul * light->ShadowSlopeScaleBias());
+        Gfx::SetDepthBias(depthBiasMul * light->DepthBias(), slopeScaleBiasMul * light->SlopeScaleBias());
 
         UpdatePerViewUniforms(&view->shadowCamera, false);
         RenderBatches(view->batchResult.opaqueBatches, stats.shadowBatches, stats.shadowTriangles);

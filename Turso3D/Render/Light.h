@@ -16,6 +16,8 @@ class Texture;
 struct CollectShadowBatchesTask;
 struct ProcessDirLightCastersTask;
 
+static const uint16_t DB_NONUNIFORM_FOCUS = 0x4;
+
 enum LightType
 {
     LIGHT_DIRECTIONAL = 0,
@@ -47,9 +49,6 @@ struct ShadowView
     Matrix4 shadowMatrix;
     /// Directional light only: rect in shadow texture UV coordinates (min xy, max xy) where the cascade can be sampled. Empty (min > max) if the cascade should not be sampled.
     Vector4 uvRect;
-    /// Directional light only: XY rect in light rotated space (no translation) used for shadowcaster collection.
-    Vector2 collectMin;
-    Vector2 collectMax;
     float splitMinZ;
     float splitMaxZ;
     uint32_t lastNumDrawables;
@@ -93,14 +92,16 @@ public:
     void SetShadowMaxStrength(float strength);
     /// Quantization step size in world units for directional light shadow map. Default 5 world units.
     void SetShadowQuantize(float quantize);
-    /// Minimum view size for directional light shadow map to prevent overly sharp shadows. Default 10 world units. 
+    /// Minimum view size for directional light shadow map to prevent overly sharp shadows. Default 10 world units.
     void SetShadowMinView(float minView);
-    /// Set shadowcaster culling size in shadow map texels (based on the configured shadow map size.) Casters this size or smaller are not rendered. 0 disables.
+    //// Set shadowcaster culling size in shadow map texels (based on the configured shadow map size.) Casters this size or smaller are not rendered. 0 disables.
     void SetShadowCullSize(float size);
     /// Set constant depth bias for shadow map rendering.
-    void SetShadowDepthBias(float bias);
+    void SetDepthBias(float bias);
     /// Set slope-scaled depth bias for shadow map rendering.
-    void SetShadowSlopeScaleBias(float bias);
+    void SetSlopeScaleBias(float bias);
+    // Set nonuniform directional light shadow focus. Default is enabled; allows better shadow map use but causes more resolution jumps as focus changes.
+    void SetNonuniformFocus(bool enabled);
 
     LightType GetLightType() const { return lightType; }
     const Color& GetColor() const { return color; }
@@ -123,8 +124,9 @@ public:
     float ShadowCullSize() const { return shadowCullSize; }
     /// Return shadow strength after distance fade, where 1 is no shadow and 0 fully dark. Only correct after PrepareRender().
     float ShadowStrength() const;
-    float ShadowDepthBias() const { return shadowDepthBias; }
-    float ShadowSlopeScaleBias() const { return shadowSlopeScaleBias; }
+    float DepthBias() const { return depthBias; }
+    float SlopeScaleBias() const { return slopeScaleBias; }
+    bool NonuniformFocus() const { return drawableBits & DB_NONUNIFORM_FOCUS; }
     /// Return the allocated rect in the shadow map texture. Zero if not allocated.
     IntRect ShadowRect() const { return shadowRect; }
     /// Return shadow parameters for shaders: half texel size (xy) and shadow strength (z).
@@ -179,8 +181,8 @@ private:
     float shadowQuantize;
     float shadowMinView;
     float shadowCullSize;
-    float shadowDepthBias;
-    float shadowSlopeScaleBias;
+    float depthBias;
+    float slopeScaleBias;
     Vector4 shadowParameters;
     ShadowMap* shadowMap;
     Texture* shadowTexture;
