@@ -213,8 +213,9 @@ void NinjaGame::CreateLevel(Scene* scene)
     Light* dirLight = dirLightNode->CreateComponent<Light>();
     dirLight->SetLightType(LIGHT_DIRECTIONAL);
     dirLight->SetCastShadows(true);
-    dirLight->SetShadowSplitDistance(15.0f);
-    dirLight->SetShadowMaxDistance(90.0f);
+    dirLight->SetShadowMinView(5.0f);
+    dirLight->SetShadowSplitDistance(10.0f);
+    dirLight->SetShadowMaxDistance(50.0f);
 
     LightEnvironment* env = scene->GetLightEnvironment();
     env->SetFogStart(50.0f);
