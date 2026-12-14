@@ -8,6 +8,7 @@
 
 #include <meshoptimizer.h>
 #include <tracy/Tracy.hpp>
+#include <cstring>
 
 void AdjustIndices(void* dest, size_t numIndices, uint32_t indexSize, int delta)
 {

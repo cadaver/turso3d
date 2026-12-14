@@ -50,3 +50,12 @@ if (TURSO3D_GLTF)
 endif ()
 
 target_link_libraries (${TARGET_NAME} PUBLIC ImGui Jolt MeshOptimizer MojoAL SDL3-static STB Tracy)
+
+if (WIN32)
+    target_link_libraries (${TARGET_NAME} PUBLIC winmm opengl32)
+elseif (APPLE)
+    target_link_libraries (${TARGET_NAME} PUBLIC "-framework Carbon" "-framework Cocoa" "-framework OpenGL")
+else ()
+    target_link_libraries (${TARGET_NAME} PUBLIC -lGL -lpthread)
+endif ()
+

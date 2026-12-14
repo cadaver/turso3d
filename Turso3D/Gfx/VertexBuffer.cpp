@@ -7,7 +7,7 @@
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
-#include <mutex>
+#include <cstring>
 
 static uint32_t boundAttributes = 0;
 static VertexBuffer* boundVertexBuffer = nullptr;

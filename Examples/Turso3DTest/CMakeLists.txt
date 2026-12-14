@@ -13,11 +13,3 @@ add_executable (${TARGET_NAME} ${SOURCE_FILES})
 
 target_link_libraries (${TARGET_NAME} Turso3D)
 
-if (WIN32)
-    target_link_libraries (${TARGET_NAME} winmm opengl32)
-elseif (APPLE)
-    target_link_libraries (${TARGET_NAME} "-framework Carbon" "-framework Cocoa" "-framework OpenGL")
-else ()
-    target_link_libraries (${TARGET_NAME} -lGL -lpthread)
-endif ()
-

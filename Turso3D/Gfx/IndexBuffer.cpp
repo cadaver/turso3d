@@ -7,6 +7,7 @@
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
+#include <cstring>
 
 static IndexBuffer* boundIndexBuffer = nullptr;
 static size_t boundIndexSize = 0;

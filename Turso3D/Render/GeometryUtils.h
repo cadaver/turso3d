@@ -4,6 +4,7 @@
 
 #include "../Base/RefPtr.h"
 
+#include <cstddef>
 #include <cstdint>
 
 class Model;

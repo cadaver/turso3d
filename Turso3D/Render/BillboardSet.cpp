@@ -14,6 +14,7 @@
 
 #include <tracy/Tracy.hpp>
 #include <algorithm>
+#include <cstring>
 
 static RefPtr<VertexBuffer> vertexBuffer;
 static RefPtr<IndexBuffer> indexBuffer;
