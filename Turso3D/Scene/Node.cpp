@@ -125,6 +125,8 @@ void Node::LoadJSON(const JSONValue& source, ObjectResolver& resolver)
         Component* component = CreateComponent(typeId);
         if (component)
             component->LoadJSON(*it, resolver);
+        else
+            scene->unknownComponents[id].push_back(*it); // Preserve the data to not lose it on save
     }
 }
 
@@ -151,7 +153,10 @@ void Node::SaveJSON(JSONValue& dest)
     }
 
     std::vector<Component*> components = Components();
-    if (components.size())
+    auto unknownIt = scene->unknownComponents.find(id);
+    bool hasUnknown = unknownIt != scene->unknownComponents.end();
+
+    if (components.size() || hasUnknown)
     {
         JSONValue& componentArray = dest["components"];
 
@@ -163,6 +168,12 @@ void Node::SaveJSON(JSONValue& dest)
             componentDest["type"] = component->TypeName();
             component->SaveJSON(componentDest);
             componentArray.Push(componentDest);
+        }
+
+        if (hasUnknown)
+        {
+            for (auto it = unknownIt->second.begin(); it != unknownIt->second.end(); ++it)
+                componentArray.Push(*it);
         }
     }
 }
@@ -295,8 +306,11 @@ Component* Node::CreateComponent(uint32_t typeId)
     {
         if (!scene->logics[id] || scene->logics[id]->TypeId() != typeId)
         {
-            scene->logics[id] = static_cast<Component*>(Object::Allocate(typeId));
-            scene->logics[id]->SetScene(scene, id);
+            Component* component = static_cast<Component*>(Object::Allocate(typeId));
+            if (!component)
+                return nullptr;
+            scene->logics[id] = component;
+            component->SetScene(scene, id);
         }
         return scene->logics[id];
     }
@@ -304,8 +318,11 @@ Component* Node::CreateComponent(uint32_t typeId)
     {
         if (!scene->physicals[id] || scene->physicals[id]->TypeId() != typeId)
         {
-            scene->physicals[id] = static_cast<Component*>(Object::Allocate(typeId));
-            scene->physicals[id]->SetScene(scene, id);
+            Component* component = static_cast<Component*>(Object::Allocate(typeId));
+            if (!component)
+                return nullptr;
+            scene->physicals[id] = component;
+            component->SetScene(scene, id);
         }
         return scene->physicals[id];
     }
@@ -313,8 +330,11 @@ Component* Node::CreateComponent(uint32_t typeId)
     {
         if (!scene->drawables[id] || scene->drawables[id]->TypeId() != typeId)
         {
-            scene->drawables[id] = static_cast<Component*>(Object::Allocate(typeId));
-            scene->drawables[id]->SetScene(scene, id);
+            Component* component = static_cast<Component*>(Object::Allocate(typeId));
+            if (!component)
+                return nullptr;
+            scene->drawables[id] = component;
+            component->SetScene(scene, id);
         }
         return scene->drawables[id];
     }
@@ -349,6 +369,7 @@ void Node::RemoveAllComponents()
     scene->drawables[id].Reset();
     scene->physicals[id].Reset();
     scene->logics[id].Reset();
+    scene->unknownComponents.erase(id);
 }
 
 void Node::SetWorldPosition(const Vector3& newPosition)
@@ -644,7 +665,8 @@ Component* Node::GetComponent(uint32_t typeId) const
     else if (typeId >= TYPEID_DRAWABLE)
         ret = scene->drawables[id];
 
-    if (ret && (ret->TypeId() == typeId || typeId == Drawable::TypeIdStatic() || typeId == Logic::TypeIdStatic()))
+    // IsDerivedType() early-outs to true if the types are same, so can do simply this.
+    if (ret && Object::IsDerivedType(ret->TypeId(), typeId))
         return ret;
     else
         return nullptr;

@@ -29,16 +29,24 @@ void SnowBall::Init()
 {
     Actor::Init();
 
-    rigidBody = node->CreateComponent<RigidBody>();
-    rigidBody->SetMass(10.0f);
-    rigidBody->SetFriction(0.75f);
-    rigidBody->SetRestitution(0.0f);
-    rigidBody->SetBoxShape(Vector3(0.15f, 0.15f, 0.15f));
+    // When loading, the other components already exist with their saved settings. Set defaults only for missing components
+    rigidBody = node->GetComponent<RigidBody>();
+    if (!rigidBody)
+    {
+        rigidBody = node->CreateComponent<RigidBody>();
+        rigidBody->SetMass(10.0f);
+        rigidBody->SetFriction(0.75f);
+        rigidBody->SetRestitution(0.0f);
+        rigidBody->SetBoxShape(Vector3(0.15f, 0.15f, 0.15f));
+    }
 
-    StaticModel* staticModel = node->CreateComponent<StaticModel>();
-    staticModel->SetModel(Cache::Load<Model>("SnowBall.mdl"));
-    staticModel->SetMaterial(Cache::Load<Material>("Snow.json"));
-    staticModel->SetCastShadows(true);
+    if (!node->GetComponent<Drawable>())
+    {
+        StaticModel* staticModel = node->CreateComponent<StaticModel>();
+        staticModel->SetModel(Cache::Load<Model>("SnowBall.mdl"));
+        staticModel->SetMaterial(Cache::Load<Material>("Snow.json"));
+        staticModel->SetCastShadows(true);
+    }
 }
 
 void SnowBall::Update(float deltaTime)

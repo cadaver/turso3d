@@ -21,6 +21,7 @@ static const uint32_t TYPEID_SNOWBALL = TYPEID_APP_LOGIC + 1;
 static const uint32_t TYPEID_SNOWCRATE = TYPEID_APP_LOGIC + 2;
 static const uint32_t TYPEID_POTION = TYPEID_APP_LOGIC + 3;
 static const uint32_t TYPEID_LIGHTFLASH = TYPEID_APP_LOGIC + 4;
+static const uint32_t TYPEID_ACTOR = TYPEID_APP_LOGIC + 5;
 
 // Collision layers
 static const uint32_t COLLISION_ACTORS = 0x1;
@@ -29,6 +30,8 @@ static const uint32_t COLLISION_WORLD = 0x2;
 /// Base class for NinjaSnowWar logic components or gameplay actors.
 class Actor : public Logic
 {
+    OBJECT(TYPEID_ACTOR, Actor);
+
 public:
     Actor();
     ~Actor();

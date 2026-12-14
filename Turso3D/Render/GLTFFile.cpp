@@ -26,6 +26,7 @@
 
 #include <tracy/Tracy.hpp>
 
+#ifdef TURSO3D_GLTF
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
@@ -488,6 +489,95 @@ static RefPtr<Texture> LoadEmbeddedTexture(const void* data, size_t size, const 
     return texture;
 }
 
+/// Decode a base64 data URI. Optionally return its MIME type. Return false if not supported.
+static bool DecodeDataURI(const char* uri, std::vector<uint8_t>& dest, std::string* mimeType = nullptr)
+{
+    const char* base64 = strstr(uri, ";base64,");
+    if (!base64)
+        return false;
+
+    if (mimeType)
+        *mimeType = std::string(uri + 5, base64);
+
+    base64 += 8;
+    size_t length = strlen(base64);
+    size_t size = length / 4 * 3;
+    if (length >= 1 && base64[length - 1] == '=')
+        --size;
+    if (length >= 2 && base64[length - 2] == '=')
+        --size;
+
+    cgltf_options options = {};
+    void* decoded = nullptr;
+    if (cgltf_load_buffer_base64(&options, size, base64, &decoded) != cgltf_result_success)
+        return false;
+
+    dest.assign((const uint8_t*)decoded, (const uint8_t*)decoded + size);
+    free(decoded);
+    return true;
+}
+
+/// Return a file extension for encoded image data, according to the MIME type or the data.
+static std::string ImageExtension(const std::string& mimeType, const std::vector<uint8_t>& data)
+{
+    if (mimeType == "image/png")
+        return ".png";
+    if (mimeType == "image/jpeg")
+        return ".jpg";
+    if (mimeType == "image/ktx2")
+        return ".ktx2";
+    if (mimeType == "image/webp")
+        return ".webp";
+
+    if (data.size() >= 4)
+    {
+        if (data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G')
+            return ".png";
+        if (data[0] == 0xff && data[1] == 0xd8)
+            return ".jpg";
+        if (data[0] == 'D' && data[1] == 'D' && data[2] == 'S' && data[3] == ' ')
+            return ".dds";
+        if (data[0] == 0xab && data[1] == 'K' && data[2] == 'T' && data[3] == 'X')
+            return data.size() >= 6 && data[5] == '2' ? ".ktx2" : ".ktx";
+    }
+
+    return ".bin";
+}
+
+/// Parse a GLTF file and load its buffers. The buffer receives the file contents and must be kept while the data is used. Return null on failure.
+static cgltf_data* ParseGLTF(Stream& src, AutoArrayPtr<char>& buffer)
+{
+    size_t dataSize = src.Size();
+    buffer = new char[dataSize];
+    if (src.Read(buffer, dataSize) != dataSize)
+        return nullptr;
+
+    cgltf_data* data = nullptr;
+    cgltf_options options = {};
+    options.file.read = ReadFile;
+    options.file.release = ReleaseFile;
+
+    cgltf_result result = cgltf_parse(&options, buffer.Get(), dataSize, &data);
+    if (result != cgltf_result_success)
+    {
+        LOGERRORF("Failed to parse GLTF file %s (error %d)", src.Name().c_str(), (int)result);
+        return nullptr;
+    }
+
+    // Load buffers: external files relative to this file, data URIs, or the GLB binary chunk
+    result = cgltf_load_buffers(&options, data, src.Name().c_str());
+    if (result == cgltf_result_success)
+        result = cgltf_validate(data);
+    if (result != cgltf_result_success)
+    {
+        LOGERRORF("Failed to load buffers of GLTF file %s (error %d)", src.Name().c_str(), (int)result);
+        cgltf_free(data);
+        return nullptr;
+    }
+
+    return data;
+}
+
 static RefPtr<Texture> BuildTexture(const cgltf_texture& tex, const std::string& fileName, const std::string& textureName)
 {
     const cgltf_image* image = tex.image;
@@ -503,31 +593,14 @@ static RefPtr<Texture> BuildTexture(const cgltf_texture& tex, const std::string&
         texture = LoadEmbeddedTexture(cgltf_buffer_view_data(image->buffer_view), image->buffer_view->size, textureName);
     else if (image->uri && !strncmp(image->uri, "data:", 5))
     {
-        const char* base64 = strstr(image->uri, ";base64,");
-        if (!base64)
+        std::vector<uint8_t> decoded;
+        if (!DecodeDataURI(image->uri, decoded))
         {
             LOGWARNINGF("Unsupported data URI in GLTF texture %s", textureName.c_str());
             return RefPtr<Texture>();
         }
 
-        base64 += 8;
-        size_t length = strlen(base64);
-        size_t size = length / 4 * 3;
-        if (length >= 1 && base64[length - 1] == '=')
-            --size;
-        if (length >= 2 && base64[length - 2] == '=')
-            --size;
-
-        cgltf_options options = {};
-        void* decoded = nullptr;
-        if (cgltf_load_buffer_base64(&options, size, base64, &decoded) != cgltf_result_success)
-        {
-            LOGWARNINGF("Failed to decode data URI in GLTF texture %s", textureName.c_str());
-            return RefPtr<Texture>();
-        }
-
-        texture = LoadEmbeddedTexture(decoded, size, textureName);
-        free(decoded);
+        texture = LoadEmbeddedTexture(decoded.data(), decoded.size(), textureName);
     }
     else if (image->uri)
     {
@@ -1236,6 +1309,8 @@ static RefPtr<Animation> BuildAnimation(const cgltf_data* data, const cgltf_anim
     return animation;
 }
 
+#endif
+
 GLTFFile::GLTFFile()
 {
 }
@@ -1259,33 +1334,11 @@ bool GLTFFile::Load(Stream& src)
     animations.clear();
     rootNodes.clear();
 
-    size_t dataSize = src.Size();
-    AutoArrayPtr<char> buffer(new char[dataSize]);
-    if (src.Read(buffer, dataSize) != dataSize)
+#if TURSO3D_GLTF
+    AutoArrayPtr<char> buffer;
+    cgltf_data* data = ParseGLTF(src, buffer);
+    if (!data)
         return false;
-
-    cgltf_data* data = nullptr;
-    cgltf_options options = {};
-    options.file.read = ReadFile;
-    options.file.release = ReleaseFile;
-
-    cgltf_result result = cgltf_parse(&options, buffer.Get(), dataSize, &data);
-    if (result != cgltf_result_success)
-    {
-        LOGERRORF("Failed to parse GLTF file %s (error %d)", src.Name().c_str(), (int)result);
-        return false;
-    }
-
-    // Load buffers: external files relative to this file, data URIs, or the GLB binary chunk
-    result = cgltf_load_buffers(&options, data, src.Name().c_str());
-    if (result == cgltf_result_success)
-        result = cgltf_validate(data);
-    if (result != cgltf_result_success)
-    {
-        LOGERRORF("Failed to load buffers of GLTF file %s (error %d)", src.Name().c_str(), (int)result);
-        cgltf_free(data);
-        return false;
-    }
 
     // Node hierarchy. Use the default scene, or the first scene, or all parentless nodes if there are no scenes
     std::map<const cgltf_node*, NodeDesc*> nodeMap;
@@ -1448,5 +1501,65 @@ bool GLTFFile::Load(Stream& src)
 
     cgltf_free(data);
     return true;
+#else
+    LOGERROR("Can not read GLTF data, support compiled out");
+    return false;
+#endif
 }
 
+bool GLTFFile::ReadImageData(std::vector<GLTFImageData>& dest) const
+{
+#ifdef TURSO3D_GLTF
+    dest.clear();
+
+    AutoPtr<Stream> file = Cache::Open(Name());
+    if (!file)
+        return false;
+
+    AutoArrayPtr<char> buffer;
+    cgltf_data* data = ParseGLTF(*file, buffer);
+    if (!data)
+        return false;
+
+    dest.resize(data->textures_count);
+    for (size_t i = 0; i < data->textures_count; ++i)
+    {
+        const cgltf_image* image = data->textures[i].image;
+        if (!image)
+            continue;
+
+        GLTFImageData& imageData = dest[i];
+        std::string mimeType = image->mime_type ? image->mime_type : "";
+
+        if (image->buffer_view)
+        {
+            const uint8_t* bytes = static_cast<const uint8_t*>(cgltf_buffer_view_data(image->buffer_view));
+            if (bytes)
+                imageData.data.assign(bytes, bytes + image->buffer_view->size);
+        }
+        else if (image->uri && !strncmp(image->uri, "data:", 5))
+        {
+            std::string uriMimeType;
+            if (DecodeDataURI(image->uri, imageData.data, &uriMimeType) && mimeType.empty())
+                mimeType = uriMimeType;
+        }
+        else if (image->uri)
+        {
+            imageData.uri = image->uri;
+            imageData.uri.resize(cgltf_decode_uri(&imageData.uri[0]));
+        }
+
+        if (imageData.data.empty() && imageData.uri.empty())
+            continue;
+
+        imageData.imageIndex = (uint32_t)cgltf_image_index(data, image);
+        imageData.extension = imageData.uri.length() ? FS::Extension(imageData.uri, true) : ImageExtension(mimeType, imageData.data);
+    }
+
+    cgltf_free(data);
+    return true;
+#else
+    LOGERROR("Can not read GLTF image data, support compiled out");
+    return false;
+#endif
+}

@@ -77,7 +77,7 @@ void Scene::Register()
     RegisterType<Scene, 1>();
 }
 
-bool Scene::Load(Stream& src)
+bool Scene::Load(Stream& src, ObjectResolver* idMapping)
 {
     ZoneScoped;
 
@@ -113,6 +113,8 @@ bool Scene::Load(Stream& src)
     }
 
     PostLoad(resolver);
+    if (idMapping)
+        idMapping->swap(resolver);
     return true;
 }
 
@@ -120,7 +122,12 @@ bool Scene::Save(Stream& dest)
 {
     ZoneScoped;
 
-    LOGINFO("Saving scene to " + dest.Name());
+    // If saving to a buffer, it likely doesn't have a name
+    if (dest.Name().length())
+        LOGINFO("Saving scene to " + dest.Name());
+
+    if (HasUnknownComponents())
+        LOGWARNING("Scene has components of unregistered types, which can not be saved in the binary format");
 
     dest.WriteFileID("SCNE");
 
@@ -144,7 +151,7 @@ bool Scene::Save(Stream& dest)
     return true;
 }
 
-bool Scene::LoadJSON(Stream& src)
+bool Scene::LoadJSON(Stream& src, ObjectResolver* idMapping)
 {
     ZoneScoped;
 
@@ -160,16 +167,29 @@ bool Scene::LoadJSON(Stream& src)
     if (!json.Load(src))
         return false;
 
+    return LoadJSON(json.Root(), idMapping);
+}
+
+bool Scene::LoadJSON(const JSONValue& src, ObjectResolver* idMapping)
+{
+    ZoneScoped;
+
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not load scene during threaded PostUpdate");
+        return false;
+    }
+
     ObjectResolver resolver;
 
     Clear();
 
-    data = json.Root()["data"];
-    octree->LoadJSON(json.Root()["octree"], resolver);
-    physicsWorld->LoadJSON(json.Root()["physicsWorld"], resolver);
-    lightEnvironment->LoadJSON(json.Root()["lightEnvironment"], resolver);
+    data = src["data"];
+    octree->LoadJSON(src["octree"], resolver);
+    physicsWorld->LoadJSON(src["physicsWorld"], resolver);
+    lightEnvironment->LoadJSON(src["lightEnvironment"], resolver);
 
-    const JSONArray& nodeArray = json.Root()["nodes"].GetArray();
+    const JSONArray& nodeArray = src["nodes"].GetArray();
     for (auto it = nodeArray.begin(); it != nodeArray.end(); ++it)
     {
         Node* node = CreateNode();
@@ -177,6 +197,12 @@ bool Scene::LoadJSON(Stream& src)
     }
 
     PostLoad(resolver);
+    if (idMapping)
+        idMapping->swap(resolver);
+
+    if (HasUnknownComponents())
+        LOGWARNINGF("Scene has %u nodes with components of unregistered types", (uint32_t)unknownComponents.size());
+
     return true;
 }
 
@@ -184,7 +210,9 @@ bool Scene::SaveJSON(Stream& dest)
 {
     ZoneScoped;
 
-    LOGINFO("Saving scene to " + dest.Name());
+    // If saving to a buffer, it likely doesn't have a name
+    if (dest.Name().length())
+        LOGINFO("Saving scene to " + dest.Name());
 
     JSONFile json;
 
@@ -208,45 +236,49 @@ bool Scene::SaveJSON(Stream& dest)
     return json.Save(dest);
 }
 
-Node* Scene::Instantiate(Stream& src)
+Node* Scene::Instantiate(Stream& src, Node* parent, ObjectResolver* idMapping)
 {
     ZoneScoped;
 
     ObjectResolver resolver;
 
-    Node* node = CreateNode();
+    Node* node = CreateNode(JSONValue::emptyString, parent);
     if (node)
     {
         node->Load(src, resolver);
         PostLoad(resolver);
+        if (idMapping)
+            idMapping->swap(resolver);
     }
 
     return node;
 }
 
-Node* Scene::InstantiateJSON(const JSONValue& src)
+Node* Scene::InstantiateJSON(const JSONValue& src, Node* parent, ObjectResolver* idMapping)
 {
     ZoneScoped;
 
     ObjectResolver resolver;
 
-    Node* node = CreateNode();
+    Node* node = CreateNode(JSONValue::emptyString, parent);
     if (node)
     {
         node->LoadJSON(src, resolver);
         PostLoad(resolver);
+        if (idMapping)
+            idMapping->swap(resolver);
     }
 
     return node;
 }
 
-Node* Scene::InstantiateJSON(Stream& src)
+Node* Scene::InstantiateJSON(Stream& src, Node* parent, ObjectResolver* idMapping)
 {
     ZoneScoped;
 
     JSONFile json;
     json.Load(src);
-    return InstantiateJSON(json.Root());
+    return InstantiateJSON(json.Root(), parent, idMapping);
 }
 
 void Scene::Update(float deltaTime)
@@ -333,6 +365,34 @@ Node* Scene::CreateNode(const char* name, Node* parent)
     return CreateNode(std::string(name), parent);
 }
 
+Node* Scene::CreateNodeWithId(uint32_t id, const std::string& name)
+{
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not create scene nodes during threaded PostUpdate");
+        return nullptr;
+    }
+
+    if (!id || GetNode(id))
+        return nullptr;
+
+    // If the id is past the end, the ids before it become free
+    while (nodes.size() < id)
+    {
+        uint32_t freeId = (uint32_t)nodes.size();
+        StoreNodeData(freeId, nullptr);
+        freeNodeIds.insert(freeId);
+    }
+
+    Node* node = Node::Allocate();
+
+    freeNodeIds.erase(id);
+    StoreNodeData(id, node, name);
+    node->SetScene(this, id);
+
+    return node;
+}
+
 void Scene::RemoveNode(Node* node, bool immediate)
 {
     if (!node)
@@ -376,7 +436,8 @@ bool Scene::Clear()
 
 Node* Scene::GetNode(uint32_t id) const
 {
-    return id < nodes.size() ? nodes[id] : nullptr;
+    // Get the pointer explicitly. Otherwise the conditional would construct a temporary AutoPtr that takes ownership
+    return id < nodes.size() ? nodes[id].Get() : nullptr;
 }
 
 uint32_t Scene::GetFreeNodeId(uint32_t parentId)
@@ -436,6 +497,13 @@ void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
         if (logic)
             logic->SetScene(this, newId, oldId);
 
+        auto unknownIt = unknownComponents.find(oldId);
+        if (unknownIt != unknownComponents.end())
+        {
+            unknownComponents[newId].swap(unknownIt->second);
+            unknownComponents.erase(unknownIt);
+        }
+
         // The old id can now be reused
         freeNodeIds.insert(oldId);
     }
@@ -449,6 +517,22 @@ void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
         if (child->Id() < newId)
             EnsureUpdateOrder(child, newId);
         child = child->NextSibling();
+    }
+}
+
+void Scene::PostLoad(const ObjectResolver& resolver)
+{
+    for (auto it = resolver.begin(); it != resolver.end(); ++it)
+    {
+        if (it->second && it->second->TypeId() == Node::TypeIdStatic())
+        {
+            uint32_t id = static_cast<Node*>(it->second)->Id();
+            // Optimization: we know that drawables do not have cross-node references
+            if (physicals[id])
+                physicals[id]->PostLoad(resolver);
+            if (logics[id])
+                logics[id]->PostLoad(resolver);
+        }
     }
 }
 
@@ -494,22 +578,6 @@ void Scene::StoreNodeData(uint32_t id, Node* node, const std::string& name, cons
         logicUpdatePages.push_back(0);
 }
 
-void Scene::PostLoad(const ObjectResolver& resolver)
-{
-    for (auto it = resolver.begin(); it != resolver.end(); ++it)
-    {
-        if (it->second && it->second->TypeId() == Node::TypeIdStatic())
-        {
-            uint32_t id = static_cast<Node*>(it->second)->Id();
-            // Optimization: we know that drawables do not have cross-node references
-            if (physicals[id])
-                physicals[id]->PostLoad(resolver);
-            if (logics[id])
-                logics[id]->PostLoad(resolver);
-        }
-    }
-}
-
 void Scene::ResetArrays()
 {
     nodes.resize(1);
@@ -528,6 +596,7 @@ void Scene::ResetArrays()
     logicUpdateBits.clear();
     logicUpdatePages.clear();
     freeNodeIds.clear();
+    unknownComponents.clear();
 }
 
 void Scene::UpdateLogicComponents(float deltaTime)
@@ -562,6 +631,12 @@ void Scene::UpdateLogicComponents(float deltaTime)
 void Scene::UpdateTransforms()
 {
     ZoneScoped;
+
+    if (InPostUpdate())
+    {
+        LOGERROR("Can not update transforms during threaded PostUpdate");
+        return;
+    }
 
     // First phase: update all world transforms
     size_t taskIdx = 0;

@@ -51,7 +51,7 @@ void Queue(Task* task);
 void Queue(size_t count, Task** tasks);
 /// Add a dependency to a task. Always add dependency tasks before queuing them, and don't queue the dependent task, it will be auto-queued.
 void AddDependency(Task* task, Task* dependency);
-/// Complete all current remaining work. Will block endlessly if task dependencies cannot be satisfied. Should only be called on the main thread.
+/// Complete all current remaining work. Will block endlessly if task dependencies can not be satisfied. Should only be called on the main thread.
 void Complete();
 /// Take one task from the queue and execute it in the calling thread. Return false if the queue was empty or there are no worker threads.
 bool CompleteOne();

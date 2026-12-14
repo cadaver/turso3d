@@ -17,8 +17,6 @@
 
 #include <tracy/Tracy.hpp>
 
-static const size_t NODEDESC_POD_SIZE = sizeof(Vector3) + sizeof(Quaternion) + sizeof(Vector3) + sizeof(BoundingBox) + sizeof(Matrix3x4) + sizeof(uint32_t);
-
 NodeDesc::NodeDesc() :
     position(Vector3::ZERO),
     rotation(Quaternion::IDENTITY),
@@ -32,10 +30,12 @@ NodeDesc::~NodeDesc()
 
 bool NodeDesc::Load(Stream& src)
 {
-    if (src.Read(&position, NODEDESC_POD_SIZE) != NODEDESC_POD_SIZE)
-        return false;
-
+    position = src.Read<Vector3>();
+    rotation = src.Read<Quaternion>();
+    scale = src.Read<Vector3>();
     name = src.Read<std::string>();
+    if (src.IsEof())
+        return false;
 
     uint32_t numChildren = src.ReadVLE();
     children.resize(numChildren);
@@ -50,9 +50,9 @@ bool NodeDesc::Load(Stream& src)
 
 bool NodeDesc::Save(Stream& dest) const
 {
-    if (dest.Write(&position, NODEDESC_POD_SIZE) != NODEDESC_POD_SIZE)
-        return false;
-
+    dest.Write(position);
+    dest.Write(rotation);
+    dest.Write(scale);
     dest.Write(name);
 
     dest.WriteVLE((uint32_t)children.size());

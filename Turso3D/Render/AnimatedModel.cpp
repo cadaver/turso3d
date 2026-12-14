@@ -162,7 +162,7 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
     if (maxDistance > 0.0f && distance > maxDistance)
         return;
 
-    result.combinedBounds.Merge(worldBounds);
+    result.MergeReceiverBounds(worldBounds);
 
     if (drawableBits & DB_HASLODLEVELS)
         UpdateLod(camera->LodDistance(distance, worldTransform.ScaleFactor()));
@@ -350,7 +350,7 @@ void AnimatedModel::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, fl
 
 void AnimatedModel::RenderDebug(DebugRenderer* debug) const
 {
-    debug->AddBoundingBox(scene->worldBounds[id], Color::GREEN, false);
+    debug->AddBoundingBox(scene->worldBounds[id], Color::GREEN);
 
     for (size_t i = 0; i < bones.size(); ++i)
     {
@@ -490,9 +490,9 @@ void AnimatedModel::CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent,
 
 void AnimatedModel::RemoveBones()
 {
-    // Only remove the skeleton if this AnimatedModel created it as a direct child
+    // Only remove the skeleton if this AnimatedModel created it as a direct child. Remove immediately if possible, so that a new model does not find the old bones
     if (rootBone && rootBone->Parent() == GetNode())
-        rootBone->RemoveSelf();
+        rootBone->RemoveSelf(true);
 
     rootBone = nullptr;
     bones.clear();
@@ -514,7 +514,14 @@ void AnimatedModel::SetAnimationStatesAttr(const JSONValue& value)
         if (!animState)
             continue;
 
-        animState->SetStartNode(GetNode()->FindChild(state[1].GetString()));
+        // By default the start node is the root bone, which is not necessarily in the model's child hierarchy. Change only if a different node is found
+        const std::string& startNodeName = state[1].GetString();
+        if (startNodeName.length() && (!rootBone || rootBone->Name() != startNodeName))
+        {
+            Node* startNode = GetNode()->FindChild(startNodeName);
+            if (startNode)
+                animState->SetStartNode(startNode);
+        }
         animState->SetLooped(state[2].GetBool());
         animState->SetWeight((float)state[3].GetNumber());
         animState->SetTime((float)state[4].GetNumber());

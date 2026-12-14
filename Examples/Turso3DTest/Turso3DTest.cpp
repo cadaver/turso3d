@@ -169,7 +169,7 @@ struct ArpeggioSynth
 class Turso3DTest : public App
 {
 public:
-    bool Init(const std::vector<std::string>& /*args*/) override
+    bool Init(const std::vector<std::string>& args) override
     {
         RegisterObjects();
         Rotator::Register();
@@ -179,7 +179,9 @@ public:
         if (!Gfx::Init("Turso3DTest", IntVector2(1920, 1080)))
             return false;
 
-        Tasks::Init(12);
+        if (!Args::Contains(args, "-nothreads"))
+            Tasks::Init(12);
+
         Cache::AddSearchDir(FS::ExecutableDir() + "Data");
         Audio::Init();
         Input::SetMouseRelative(true);
@@ -388,8 +390,8 @@ public:
             lastShadowMode = shadowMode;
         }
 
-        // Cull & collect drawcalls
-        view.Update(scene, &camera, shadowMode > 0 ? &shadowMap : nullptr, useOcclusion ? &occlusion : nullptr);
+        // Cull & collect drawcalls. Use occlusion if active, and collect rejected bounds when occlusion debug active
+        view.Update(scene, &camera, shadowMode > 0 ? &shadowMap : nullptr, useOcclusion ? &occlusion : nullptr, occlusionDebug);
 
         // Raycast into the scene using the camera forward vector. If has a hit, draw a small debug sphere at the hit location
         {
@@ -406,16 +408,9 @@ public:
         if (physicsDebug)
             scene->GetPhysicsWorld()->RenderDebug(&debug);
 
-        // Debug draw occluders when occlusion debug selected
-        if (useOcclusion && occlusionDebug)
-        {
-            if (view.OcclusionActive())
-            {
-                const std::vector<Drawable*>& selected = occlusion.SelectedOccluders();
-                for (auto it = selected.begin(); it != selected.end(); ++it)
-                    debug.AddBoundingBox((*it)->WorldBounds(), Color::GREEN, false);
-            }
-        }
+        // Debug draw occluders and rejected bounds when occlusion debug selected
+        if (occlusionDebug)
+            occlusion.RenderOccluderDebug(&debug, view.OccludedBounds());
 
         if (animate)
         {
@@ -438,12 +433,17 @@ public:
         debug.Render();
         viewBuffer->Blit();
 
-        // Note: the debug renders leave the debug viewports active, but UI render will reset it to full
-        if (useOcclusion && occlusionDebug)
-            occlusion.RenderDebug(IntRect(0, 0, occlusion.Width() * 2, occlusion.Height() * 2), camera.NearClip(), camera.FarClip(), camera.IsOrthographic());
+        // The occlusion & shadow debug are just 2D overlays and don't depend on depth
+        IntVector2 pixelSize = Gfx::RenderSize();
+        int debugViewHeight = pixelSize.y / 4;
 
-        if (shadowMode && shadowDebug)
-            shadowMap.RenderDebug(IntRect(0, Gfx::RenderHeight() - 288, 3 * 288, Gfx::RenderHeight()));
+        if (shadowDebug)
+            shadowMap.RenderDebug(IntRect(pixelSize.x - 3 * debugViewHeight, pixelSize.y - debugViewHeight, pixelSize.x, pixelSize.y));
+        if (occlusionDebug)
+        {
+            float occlusionAspectRatio = (float)occlusion.Width() / (float)occlusion.Height();
+            occlusion.RenderDebug(IntRect(0, pixelSize.y - debugViewHeight, (int)(occlusionAspectRatio * debugViewHeight), pixelSize.y), camera.NearClip(), camera.FarClip(), camera.IsOrthographic());
+        }
 
         if (viewStats)
         {
@@ -597,7 +597,6 @@ private:
                 Vector3 colorVec = 2.0f * Vector3(Random(), Random(), Random()).Normalized();
                 light->SetColor(Color(colorVec.x, colorVec.y, colorVec.z, 0.5f));
                 light->SetRange(30.0f);
-                light->SetShadowMapSize(256);
                 light->SetShadowMaxDistance(200.0f);
                 light->SetMaxDistance(900.0f);
 
@@ -721,7 +720,6 @@ private:
                 light->SetLightType(LIGHT_DIRECTIONAL);
                 light->SetCastShadows(true);
                 light->SetColor(Color(1.0f, 1.0f, 1.0f, 1.0f));
-                light->SetShadowMapSize(1024);
                 light->SetShadowMaxDistance(100.0f);
             }
         }
@@ -839,7 +837,6 @@ private:
                 light->SetLightType(LIGHT_DIRECTIONAL);
                 light->SetCastShadows(true);
                 light->SetColor(Color(1.0f, 1.0f, 1.0f, 0.5f));
-                light->SetShadowMapSize(1024);
                 light->SetShadowMaxDistance(100.0f);
             }
         }

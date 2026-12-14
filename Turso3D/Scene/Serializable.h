@@ -89,31 +89,44 @@ public:
     /// Return attribute description by name, or null if not found.
     Attribute* FindAttribute(const char* name) const;
 
+    /// Return the attribute descriptions of a type, or null if none registered.
+    static const std::vector<RefPtr<Attribute> >* Attributes(uint32_t typeId);
+    /// Return attribute description of a type by name, or null if not found.
+    static Attribute* FindAttribute(uint32_t typeId, const std::string& name);
+
     /// Register an attribute for a type. An existing attribute with the same name is replaced.
     static void RegisterAttribute(uint32_t typeId, Attribute* attr);
-    /// Copy all attributes registered for a base type. Call in the subclass's Register() before registering its own attributes.
+    /// Copy all attributes registered for a base type. Call in the subclass's Register() before registering its own attributes. Automatically register the type to be derived from base.
     static void CopyBaseAttributes(uint32_t typeId, uint32_t baseTypeId);
-    /// Copy one attribute registered for a base type.
+    /// Copy one attribute registered for a base type. Automatically register the type to be derived from base.
     static void CopyBaseAttribute(uint32_t typeId, uint32_t baseTypeId, const std::string& name);
     /// Skip an object's attributes in the binary format, for example when the object type is unknown.
     static void Skip(Stream& source);
 
+    // The register functions below return the attribute description, so that editor metadata can be set, for example RegisterAttribute(...)->SetRange(0.0f, 1.0f). It is shared with subclasses that copy the attribute.
+
     /// Register an attribute with get and set functions that pass by value. Enum names is an optional null-terminated list of names for integer values; it is stored in the attribute description but not used by serialization.
-    template <class T, class U> static void RegisterAttribute(const char* name, U (T::*getFunction)() const, void (T::*setFunction)(U), const U& defaultValue = U(), const char** enumNames = 0)
+    template <class T, class U> static Attribute* RegisterAttribute(const char* name, U (T::*getFunction)() const, void (T::*setFunction)(U), const U& defaultValue = U(), const char** enumNames = 0)
     {
-        RegisterAttribute(T::TypeIdStatic(), new AttributeImpl<U>(name, new AttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames));
+        Attribute* attr = new AttributeImpl<U>(name, new AttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames);
+        RegisterAttribute(T::TypeIdStatic(), attr);
+        return attr;
     }
     
     /// Register an attribute with get and set functions that pass by const reference.
-    template <class T, class U> static void RegisterRefAttribute(const char* name, const U& (T::*getFunction)() const, void (T::*setFunction)(const U&), const U& defaultValue = U(), const char** enumNames = 0)
+    template <class T, class U> static Attribute* RegisterRefAttribute(const char* name, const U& (T::*getFunction)() const, void (T::*setFunction)(const U&), const U& defaultValue = U(), const char** enumNames = 0)
     {
-        RegisterAttribute(T::TypeIdStatic(), new AttributeImpl<U>(name, new RefAttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames));
+        Attribute* attr = new AttributeImpl<U>(name, new RefAttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames);
+        RegisterAttribute(T::TypeIdStatic(), attr);
+        return attr;
     }
 
     /// Register an attribute with a get function that returns by value and a set function that takes a const reference.
-    template <class T, class U> static void RegisterMixedRefAttribute(const char* name, U (T::*getFunction)() const, void (T::*setFunction)(const U&), const U& defaultValue = U(), const char** enumNames = 0)
+    template <class T, class U> static Attribute* RegisterMixedRefAttribute(const char* name, U (T::*getFunction)() const, void (T::*setFunction)(const U&), const U& defaultValue = U(), const char** enumNames = 0)
     {
-        RegisterAttribute(T::TypeIdStatic(), new AttributeImpl<U>(name, new MixedRefAttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames));
+        Attribute* attr = new AttributeImpl<U>(name, new MixedRefAttributeAccessorImpl<T, U>(getFunction, setFunction), defaultValue, enumNames);
+        RegisterAttribute(T::TypeIdStatic(), attr);
+        return attr;
     }
 
     template <class T, class U> static void CopyBaseAttributes()

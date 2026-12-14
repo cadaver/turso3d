@@ -79,7 +79,11 @@ AttributeAccessor::~AttributeAccessor()
 Attribute::Attribute(const char* name_, AttributeAccessor* accessor_, const char** enumNames_) :
     name(name_),
     accessor(accessor_),
-    enumNames(enumNames_)
+    enumNames(enumNames_),
+    description(nullptr),
+    minValue(0.0f),
+    maxValue(0.0f),
+    hidden(false)
 {
 }
 

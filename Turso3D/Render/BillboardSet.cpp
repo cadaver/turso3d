@@ -39,7 +39,7 @@ void BillboardSet::Register()
     RegisterAttribute("sortDistance", &BillboardSet::SortDistance, &BillboardSet::SetSortDistance, false);
     RegisterAttribute("billboardsTemporary", &BillboardSet::BillboardsTemporary, &BillboardSet::SetBillboardsTemporary, false);
     RegisterMixedRefAttribute("billboards", &BillboardSet::BillboardsAttr, &BillboardSet::SetBillboardsAttr);
-    RegisterRefAttribute("lastCameraOffset", &BillboardSet::LastCameraOffset, &BillboardSet::SetLastCameraOffset, Vector3::ZERO);
+    RegisterRefAttribute("lastCameraOffset", &BillboardSet::LastCameraOffset, &BillboardSet::SetLastCameraOffset, Vector3::ZERO)->SetHidden(true);
 }
 
 void BillboardSet::SetNumBillboards(uint32_t num)
@@ -248,7 +248,7 @@ void BillboardSet::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resu
 
     SetDrawableBit(DB_HASNEWDATA, false);
 
-    result.combinedBounds.Merge(worldBounds);
+    result.MergeReceiverBounds(worldBounds);
 
     // Mark visible (as a point) even if zero vertices, so that ParticleEmitter can make the initial update when its UpdateInvisible() is false
     scene->lastVisible[id] = Gfx::CurrentFrame();

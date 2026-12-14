@@ -105,7 +105,7 @@ void ParticleEmitter::Register()
     RegisterAttribute("uvAnimationMode", &ParticleEmitter::UVAnimationModeAttr, &ParticleEmitter::SetUVAnimationModeAttr, (int)UVANIM_RANDOM, uvAnimationModeNames);
     RegisterAttribute("uvAnimationRate", &ParticleEmitter::UVAnimationRate, &ParticleEmitter::SetUVAnimationRate, 0.0f);
     RegisterMixedRefAttribute("colorKeys", &ParticleEmitter::ColorKeysAttr, &ParticleEmitter::SetColorKeysAttr);
-    RegisterMixedRefAttribute("particles", &ParticleEmitter::ParticlesAttr, &ParticleEmitter::SetParticlesAttr);
+    RegisterMixedRefAttribute("particles", &ParticleEmitter::ParticlesAttr, &ParticleEmitter::SetParticlesAttr)->SetHidden(true);
 }
 
 void ParticleEmitter::SetMaterial(Material* material)

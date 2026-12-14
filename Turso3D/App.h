@@ -31,6 +31,29 @@ public:
 #endif
 
 #ifdef __EMSCRIPTEN__
+#define IMPLEMENT_RUNMAINLOOP(App) \
+void FrameCallback() \
+{ \
+    App->RunFrame(); \
+} \
+\
+int RunMainLoop() \
+{ \
+    emscripten_set_main_loop(FrameCallback, 0, 0); \
+    return 0; \
+}
+#else
+#define IMPLEMENT_RUNMAINLOOP(App) \
+int RunMainLoop() \
+{ \
+    while (App->RunFrame()) {} \
+    App->Uninit(); \
+    delete App; \
+    return 0; \
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
 #define IMPLEMENT_MAIN(AppClass) \
 App* app = nullptr; \
 \
@@ -57,11 +80,7 @@ int main(int argc, char** argv) \
     app = new AppClass(); \
     if (!app->Init(Args::Parse(argc, argv))) \
         return 1; \
-\
-    while (app->RunFrame()) \
-    { \
-    } \
-\
+    while (app->RunFrame()) {} \
     app->Uninit(); \
     delete app; \
     return 0; \

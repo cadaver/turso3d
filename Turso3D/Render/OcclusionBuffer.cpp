@@ -1,6 +1,7 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
 #include "Camera.h"
+#include "DebugRenderer.h"
 #include "Drawable.h"
 #include "Geometry.h"
 #include "OcclusionBuffer.h"
@@ -803,12 +804,19 @@ bool OcclusionBuffer::IsVisible(const BoundingBox& worldBox) const
     return false;
 }
 
+void OcclusionBuffer::RenderOccluderDebug(DebugRenderer* debug, const std::vector<const BoundingBox*>& occludedBounds)
+{
+    for (auto it = selectedOccluders.begin(); it != selectedOccluders.end(); ++it)
+        debug->AddBoundingBox((*it)->WorldBounds(), Color::GREEN, false);
+    
+    for (auto it = occludedBounds.begin(); it != occludedBounds.end(); ++it)
+        debug->AddBoundingBox(*(*it), Color::RED, false);
+}
+
 void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float farClip, bool orthographic)
 {
     if (!width)
         return;
-
-    const IntVector2& size = levelSizes[0];
 
     if (!debugProgram)
     {
@@ -821,6 +829,7 @@ void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float
     if (!debugTexture)
         debugTexture = Texture::Allocate();
 
+    const IntVector2& size = levelSizes[0];
     if (debugTexture->Size2D() != size)
     {
         debugTexture->Define(TEX_2D, size, FMT_R32F);
@@ -828,6 +837,8 @@ void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float
     }
 
     debugTexture->SetData(0, IntRect(0, 0, size.x, size.y), ImageLevel(size, FMT_R32F, firstLevel.data()));
+
+    IntRect savedViewport = Gfx::Viewport();
 
     Gfx::SetViewport(viewport);
     Gfx::SetRenderState(BLEND_REPLACE, CULL_NONE, CMP_ALWAYS, true, false);
@@ -838,4 +849,6 @@ void OcclusionBuffer::RenderDebug(const IntRect& viewport, float nearClip, float
     Gfx::SetTexture(0, debugTexture);
     Gfx::DrawQuad();
     Gfx::SetTexture(0, nullptr);
+
+    Gfx::SetViewport(savedViewport);
 }

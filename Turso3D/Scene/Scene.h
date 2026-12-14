@@ -9,6 +9,7 @@
 #include "../Math/BoundingBox.h"
 #include "../Math/Matrix3x4.h"
 
+#include <map>
 #include <set>
 
 static const size_t NODE_BIT_SIZE = 64;
@@ -63,25 +64,29 @@ public:
 
     static void Register();
 
-    /// Clear and load from the binary format. Return true on success.
-    bool Load(Stream& src);
-    /// Save in the binary format. Temporary nodes are skipped. If extra data is set, it is also saved.
+    /// Clear and load from the binary format. Components of unregistered types are dropped. Optionally return the mapping from saved node ids to the loaded nodes. Return true on success.
+    bool Load(Stream& src, ObjectResolver* idMapping = nullptr);
+    /// Save in the binary format. Temporary nodes and preserved unknown components are skipped. If extra data is set, it is also saved.
     bool Save(Stream& dest);
-    /// Clear and load from JSON. Return true on success.
-    bool LoadJSON(Stream& src);
+    /// Clear and load from JSON. Components of unregistered types are preserved for saving back to JSON. Optionally return the mapping from saved node ids to the loaded nodes. Return true on success.
+    bool LoadJSON(Stream& src, ObjectResolver* idMapping = nullptr);
+    /// Clear and load from already parsed JSON. Otherwise same as loading from a stream.
+    bool LoadJSON(const JSONValue& src, ObjectResolver* idMapping = nullptr);
     /// Save as JSON. Temporary nodes are skipped. If extra data is set, it is also saved.
     bool SaveJSON(Stream& dest);
-    /// Load a node hierarchy from the binary format as a new root-level node, without clearing the scene.
-    Node* Instantiate(Stream& src);
-    /// Load a node hierarchy from JSON as a new root-level node, without clearing the scene.
-    Node* InstantiateJSON(const JSONValue& src);
-    /// Load a node hierarchy from JSON as a new root-level node, without clearing the scene.
-    Node* InstantiateJSON(Stream& src);
+    /// Load a node hierarchy from the binary format as a new node, without clearing the scene. Null parent creates it on the root level. Optionally return the mapping from saved node ids to the new nodes.
+    Node* Instantiate(Stream& src, Node* parent = nullptr, ObjectResolver* idMapping = nullptr);
+    /// Load a node hierarchy from JSON as a new node, without clearing the scene. Null parent creates it on the root level. Optionally return the mapping from saved node ids to the new nodes.
+    Node* InstantiateJSON(const JSONValue& src, Node* parent = nullptr, ObjectResolver* idMapping = nullptr);
+    /// Load a node hierarchy from JSON as a new node, without clearing the scene. Null parent creates it on the root level. Optionally return the mapping from saved node ids to the new nodes.
+    Node* InstantiateJSON(Stream& src, Node* parent = nullptr, ObjectResolver* idMapping = nullptr);
 
     /// Process queued removals from last frame, call logic components' update with deltatime, update changed node transforms, and finally notify drawables of changed transforms. Deltatime is clamped to the max deltatime.
     void Update(float deltaTime);
     /// Begin logic components' post-updates and physics simulation simultaneously in worker threads and return immediately. Gfx::Present() ensures that threaded work is finished for the frame.
     void PostUpdate(float deltaTime);
+    /// Update changed node transforms and notify drawables without running any logic or physics. Called by Update(). Call directly instead of Update() to show a scene that is being edited.
+    void UpdateTransforms();
     /// Set max deltatime to avoid large simulation steps after a frame hitch. Default 0.1 seconds.
     void SetMaxDeltaTime(float maxTime);
     /// Manually remove all nodes in the remove queue. Normally does not need to be called.
@@ -90,6 +95,8 @@ public:
     /// Create a node, optionally as a child of a parent. Not allowed during threaded PostUpdate.
     Node* CreateNode(const std::string& name = JSONValue::emptyString, Node* parent = nullptr);
     Node* CreateNode(const char* name, Node* parent = nullptr);
+    /// Create a root level node with a specific id, for example to restore a removed node. Return null if the id is in use.
+    Node* CreateNodeWithId(uint32_t id, const std::string& name = JSONValue::emptyString);
     /// Remove a node and its children. Non-immediate removal, or removal during threaded PostUpdate, is queued for the next Update().
     void RemoveNode(Node* node, bool immediate = false);
     /// Remove all nodes. Return false if not allowed due to threaded PostUpdate.
@@ -112,9 +119,13 @@ public:
     bool InPostUpdate() const { return pendingPostUpdateTasks.load() > 0; }
     /// Return extra deserialized data.
     const JSONValue& Data() const { return data; }
+    /// Return whether nodes have components of unregistered types, preserved from a JSON load. Node ids stored in their attributes are not updated, and may refer to wrong nodes when saved.
+    bool HasUnknownComponents() const { return unknownComponents.size() > 0; }
 
     /// Ensure that a child node has higher id than its parent for correct transform updates. Called internally by Node.
     void EnsureUpdateOrder(Node* node, uint32_t parentId);
+    /// Resolve cross-node references in the loaded node(s).
+    void PostLoad(const ObjectResolver& resolver);
 
     // Node data in structure-of-arrays form, indexed by node id. Id 0 is unused and means "no node".
     std::vector<AutoPtr<Node> > nodes;
@@ -140,13 +151,14 @@ public:
     // Node id's that can be reused
     std::set<uint32_t> freeNodeIds;
 
+    // JSON data of components whose type was not registered on load, by node id
+    std::map<uint32_t, std::vector<JSONValue> > unknownComponents;
+
 private:
     void StoreNodeData(uint32_t id, Node* node, const std::string& name = JSONValue::emptyString, const LocalTransform& localTransform = LocalTransform(), const Matrix3x4& worldTransform = Matrix3x4::IDENTITY, 
         Component* drawable = nullptr, Component* physical = nullptr, Component* logic = nullptr, uint32_t lastVisible = 0);
-    void PostLoad(const ObjectResolver& resolver);
     void ResetArrays();
     void UpdateLogicComponents(float deltaTime);
-    void UpdateTransforms();
 
     AutoPtr<Octree> octree;
     AutoPtr<PhysicsWorld> physicsWorld;

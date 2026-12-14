@@ -9,7 +9,10 @@ void Serializable::Load(Stream& source, ObjectResolver& resolver)
 {
     const std::vector<RefPtr<Attribute> >* attributes = Attributes();
     if (!attributes)
-        return; // Nothing to do
+    {
+        Skip(source);
+        return;
+    }
     
     size_t numAttrs = source.ReadVLE();
     for (size_t i = 0; i < numAttrs; ++i)
@@ -42,7 +45,11 @@ void Serializable::Save(Stream& dest)
 {
     const std::vector<RefPtr<Attribute> >* attributes = Attributes();
     if (!attributes)
+    {
+        // Write zero count so that the object can be skipped if its type is unknown on load
+        dest.WriteVLE(0);
         return;
+    }
     
     dest.WriteVLE((uint32_t)attributes->size());
     for (auto it = attributes->begin(); it != attributes->end(); ++it)
@@ -105,8 +112,7 @@ void Serializable::AttributeValue(Attribute* attr, void* dest)
 
 const std::vector<RefPtr<Attribute> >* Serializable::Attributes() const
 {
-    auto it = classAttributes.find(TypeId());
-    return it != classAttributes.end() ? &it->second : nullptr;
+    return Attributes(TypeId());
 }
 
 Attribute* Serializable::FindAttribute(const std::string& name) const
@@ -127,6 +133,27 @@ Attribute* Serializable::FindAttribute(const char* name) const
             return attr;
     }
     
+    return nullptr;
+}
+
+const std::vector<RefPtr<Attribute> >* Serializable::Attributes(uint32_t typeId)
+{
+    auto it = classAttributes.find(typeId);
+    return it != classAttributes.end() ? &it->second : nullptr;
+}
+
+Attribute* Serializable::FindAttribute(uint32_t typeId, const std::string& name)
+{
+    const std::vector<RefPtr<Attribute> >* attributes = Attributes(typeId);
+    if (!attributes)
+        return nullptr;
+
+    for (Attribute* attr : *attributes)
+    {
+        if (attr->Name() == name)
+            return attr;
+    }
+
     return nullptr;
 }
 
@@ -151,6 +178,8 @@ void Serializable::CopyBaseAttributes(uint32_t typeId, uint32_t baseTypeId)
     // Make sure the types are different, which may not be true if the OBJECT macro was omitted
     if (typeId != baseTypeId)
     {
+        Object::RegisterDerivedType(typeId, baseTypeId);
+
         std::vector<RefPtr<Attribute> >& attributes = classAttributes[baseTypeId];
         for (size_t i = 0; i < attributes.size(); ++i)
             RegisterAttribute(typeId, attributes[i]);
@@ -162,6 +191,8 @@ void Serializable::CopyBaseAttribute(uint32_t typeId, uint32_t baseTypeId, const
     // Make sure the types are different, which may not be true if the OBJECT macro has been omitted
     if (typeId != baseTypeId)
     {
+        Object::RegisterDerivedType(typeId, baseTypeId);
+
         std::vector<RefPtr<Attribute> >& attributes = classAttributes[baseTypeId];
         for (size_t i = 0; i < attributes.size(); ++i)
         {

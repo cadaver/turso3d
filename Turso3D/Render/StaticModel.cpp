@@ -5,7 +5,7 @@
 #include "Geometry.h"
 #include "Material.h"
 #include "Model.h"
-#include "Octree.h" 
+#include "Octree.h"
 #include "StaticModel.h"
 #include "../Gfx/Gfx.h"
 #include "../Resource/Cache.h"
@@ -29,7 +29,9 @@ void StaticModel::Register()
 {
     RegisterType<StaticModel>();
     CopyBaseAttributes<StaticModel, Drawable>();
-    RegisterAttribute("instanced", &StaticModel::IsInstanced, &StaticModel::SetInstanced);
+    RegisterAttribute("instanced", &StaticModel::IsInstanced, &StaticModel::SetInstanced, true);
+    // Occluder is defined in Drawable, but exclude e.g. AnimatedModel and BillboardSet as they do not work well as occluders. When for example terrain is implemented, occluder attribute can be registered for it
+    RegisterAttribute<StaticModel, bool>("occluder", &StaticModel::IsOccluder, &StaticModel::SetOccluder, false);
     RegisterMixedRefAttribute("model", &StaticModel::ModelAttr, &StaticModel::SetModelAttr);
     RegisterMixedRefAttribute("materials", &StaticModel::MaterialsAttr, &StaticModel::SetMaterialsAttr);
     RegisterMixedRefAttribute("occluderModel", &StaticModel::OccluderModelAttr, &StaticModel::SetOccluderModelAttr);
@@ -123,7 +125,7 @@ void StaticModel::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resul
     if (maxDistance > 0.0f && distance > maxDistance)
         return;
 
-    result.combinedBounds.Merge(worldBounds);
+    result.MergeReceiverBounds(worldBounds);
 
     if (drawableBits & DB_HASLODLEVELS)
         UpdateLod(camera->LodDistance(distance, worldTransform.ScaleFactor()));

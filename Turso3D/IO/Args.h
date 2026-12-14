@@ -17,5 +17,7 @@ const std::vector<std::string>& Parse(const char* cmdLine);
 const std::vector<std::string>& Parse(int argc, char** argv);
 /// Return the arguments from the most recent Parse() call.
 const std::vector<std::string>& LastParsed();
+/// Check for specific argument.
+bool Contains(const std::vector<std::string>& args, const std::string& arg);
 
 }

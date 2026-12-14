@@ -61,6 +61,7 @@ static void ActivateConstrainedBodies(JPH::BodyInterface& bodyInterface, JPH::Bo
 RigidBody::RigidBody() :
     world(nullptr),
     body(nullptr),
+    shapeModelLod(0),
     shapeSize(Vector3::ZERO),
     shapePosition(Vector3::ZERO),
     shapeRotation(Quaternion::IDENTITY),
@@ -98,8 +99,8 @@ void RigidBody::Register()
     RegisterAttribute("kinematic", &RigidBody::IsKinematic, &RigidBody::SetKinematic, false);
     RegisterAttribute("axisMask", &RigidBody::AxisMask, &RigidBody::SetAxisMask, AXIS_ALL);
     RegisterAttribute("mass", &RigidBody::Mass, &RigidBody::SetMass, 0.0f);
-    RegisterAttribute("friction", &RigidBody::Friction, &RigidBody::SetFriction, DEFAULT_FRICTION);
-    RegisterAttribute("restitution", &RigidBody::Restitution, &RigidBody::SetRestitution, DEFAULT_RESTITUTION);
+    RegisterAttribute("friction", &RigidBody::Friction, &RigidBody::SetFriction, DEFAULT_FRICTION)->SetRange(0.0f, 1.0f);
+    RegisterAttribute("restitution", &RigidBody::Restitution, &RigidBody::SetRestitution, DEFAULT_RESTITUTION)->SetRange(0.0f, 1.0f);
     // Reading this attribute sets all shape parameters at once and triggers the Jolt body creation, which is the heavy operation
     RegisterMixedRefAttribute("shape", &RigidBody::ShapeAttr, &RigidBody::SetShapeAttr);
     // These attributes are registered last because they are applied to the existing Jolt body without recreating it
@@ -326,6 +327,7 @@ void RigidBody::ApplyNodeTransform()
     Vector3 bodyPosition, bodyScale;
     Quaternion bodyRotation;
     worldTransform.Decompose(bodyPosition, bodyRotation, bodyScale);
+    bodyRotation.Normalize(); // May be inexact if parent nodes have non-uniform scale
 
     // Scale change requires recreating the shape
     if (!bodyScale.Equals(shapeWorldScale, 0.0001f))
@@ -417,6 +419,7 @@ void RigidBody::CreateBody(const Vector3& linearVelocity, const Vector3& angular
     Vector3 bodyPosition, bodyScale;
     Quaternion bodyRotation;
     worldTransform.Decompose(bodyPosition, bodyRotation, bodyScale);
+    bodyRotation.Normalize(); // May be inexact if parent nodes have non-uniform scale
     Vector3 absScale = bodyScale.Abs();
 
     // With a rotation offset, express the node's scale along the shape's own axes. This is exact for uniform scale

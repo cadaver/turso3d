@@ -100,8 +100,8 @@ public:
 
     /// Reset view for new scene to prevent incorrect directional light shadow focusing for 1 frame.
     void ResetLastBounds();
-    /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer. Updates the scene's octree first.
-    void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr);
+    /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer, and whether to collect bounding boxes rejected by occlusion. Updates the scene's octree first.
+    void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr, bool collectOccluded = false);
     /// Upload per-object data and render shadowcasters. Shadow views that have stayed static from last frame are skipped. Re-bind your main framebuffer afterward.
     void RenderShadowMaps(float depthBiasMul = 1.0f, float slopeScaleBiasMul = 1.0f);
     /// Render both opaque and transparent batches sequentially to the same framebuffer.
@@ -117,11 +117,13 @@ public:
     Camera* GetCamera() const { return camera; }
     /// Whether occlusion was tested during the last Update().
     bool OcclusionActive() const { return occlusionActive; }
+    /// Return occluded octant & drawable bounding boxes for debug drawing if collectOccluded was specified.
+    std::vector<const BoundingBox*> OccludedBounds() const;
 
 private:
     void InitTasks();
     void PrepareOcclusion();
-    bool IsOctantVisible(Octant* octant, uint8_t& planeMask) const;
+    bool IsOctantVisible(uint32_t threadIndex, Octant* octant, uint8_t& planeMask);
     void CullOctants(uint32_t threadIndex, Octant* octant, uint8_t planeMask);
     void CullOctantsRecursive(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask);
     void AddDrawables(uint32_t threadIndex, DrawableBatch& batch, Octant* octant, uint8_t planeMask);
@@ -154,13 +156,22 @@ private:
 
     /// Selected occluders sorted by pointer, to skip testing them against their own (possibly lower LOD) geometry
     std::vector<Drawable*> sortedOccluders;
+    std::vector<std::vector<const BoundingBox*> > occludedBounds;
     bool occlusionActive;
+    bool collectOccluded;
 
     std::atomic<size_t> cullTaskIdx;
     std::atomic<size_t> drawableTaskIdx;
     uint8_t rootLevel;
 
-    BoundingBox lastCombinedBounds;
+    /// Visible geometry bounds clipped per directional light cascade, from the last frame.
+    BoundingBox lastReceiverBounds[2];
+    /// Whether the last frame's receiver bounds were calculated with valid cascade clip bounds.
+    bool lastReceiverBoundsValid;
+    /// Whether this frame's receiver bounds are being calculated with valid cascade clip bounds.
+    bool receiverBoundsValid;
+    /// Directional light cascade split distances from the last frame, used to calculate the cascade clip bounds. Zero if no directional light.
+    Vector2 lastDirLightSplits;
     std::vector<MainBatchResult> batchResults;
     std::vector<Batch> finalOpaqueBatches;
     std::vector<Batch> finalAlphaBatches;

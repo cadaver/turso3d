@@ -19,22 +19,27 @@ static const LightType DEFAULT_LIGHTTYPE = LIGHT_POINT;
 static const Color DEFAULT_COLOR = Color(1.0f, 1.0f, 1.0f, 0.5f);
 static const float DEFAULT_RANGE = 10.0f;
 static const float DEFAULT_SPOT_FOV = 30.0f;
-static const int DEFAULT_SHADOWMAP_SIZE = 512;
-static const float DEFAULT_SHADOW_CASCADE_SPLIT = 0.2f;
 static const float DEFAULT_FADE_START = 0.9f;
+static const float DEFAULT_SHADOW_RESOLUTION = 0.25f;
+static const float DEFAULT_SHADOW_SPLIT_DISTANCE = 20.0f;
 static const float DEFAULT_SHADOW_MAX_DISTANCE = 250.0f;
 static const float DEFAULT_SHADOW_MAX_STRENGTH = 0.0f;
-static const float DEFAULT_SHADOW_QUANTIZE = 0.5f;
+static const float DEFAULT_SHADOW_QUANTIZE = 1.0f;
 static const float DEFAULT_SHADOW_MIN_VIEW = 10.0f;
 static const float DEFAULT_SHADOW_CULL_SIZE = 3.0f;
-static const float DEFAULT_DEPTH_BIAS = 4.0f;
-static const float DEFAULT_SLOPESCALE_BIAS = 1.5f;
+static const float DEFAULT_SHADOW_DEPTH_BIAS = 4.0f;
+static const float DEFAULT_SHADOW_SLOPESCALE_BIAS = 1.5f;
 static const float PERSPECTIVE_SHADOW_NEARCLIP = 0.02f;
+static const float MIN_SHADOW_RESOLUTION = 0.05f;
 // Margin in texels from the directional light cascade edges where the cascade is not sampled, to keep the shadow filter footprint inside the cascade.
 static const float DIR_SHADOW_UV_MARGIN = 2.0f;
 // Padding in texels added around the area a directional light cascade must cover. Accounts for the UV margin and texel snapping.
 static const float DIR_SHADOW_PADDING = DIR_SHADOW_UV_MARGIN + 1.0f;
 static const Vector4 EMPTY_UV_RECT(1.0f, 1.0f, 0.0f, 0.0f);
+// Margin in world units, plus a ratio of the bounds size, by which visible geometry bounds are inflated before clipping a cascade's frustum with them.
+// Prevents flat geometry (zero thickness bounds) from producing a degenerate or empty clipped volume due to floating point precision.
+static const float DIR_SHADOW_RECEIVER_MARGIN = 0.01f;
+static const float DIR_SHADOW_RECEIVER_MARGIN_RATIO = 0.001f;
 
 static const Quaternion pointLightFaceRotations[] =
 {
@@ -93,16 +98,16 @@ Light::Light() :
     range(DEFAULT_RANGE),
     fov(DEFAULT_SPOT_FOV),
     fadeStart(DEFAULT_FADE_START),
-    shadowMapSize(DEFAULT_SHADOWMAP_SIZE),
+    shadowResolution(DEFAULT_SHADOW_RESOLUTION),
     shadowFadeStart(DEFAULT_FADE_START),
-    shadowCascadeSplit(DEFAULT_SHADOW_CASCADE_SPLIT),
+    shadowSplitDistance(DEFAULT_SHADOW_SPLIT_DISTANCE),
     shadowMaxDistance(DEFAULT_SHADOW_MAX_DISTANCE),
     shadowMaxStrength(DEFAULT_SHADOW_MAX_STRENGTH),
     shadowQuantize(DEFAULT_SHADOW_QUANTIZE),
     shadowMinView(DEFAULT_SHADOW_MIN_VIEW),
     shadowCullSize(DEFAULT_SHADOW_CULL_SIZE),
-    depthBias(DEFAULT_DEPTH_BIAS),
-    slopeScaleBias(DEFAULT_SLOPESCALE_BIAS),
+    shadowDepthBias(DEFAULT_SHADOW_DEPTH_BIAS),
+    shadowSlopeScaleBias(DEFAULT_SHADOW_SLOPESCALE_BIAS),
     shadowMap(nullptr),
     shadowTexture(nullptr)
 {
@@ -115,18 +120,18 @@ void Light::Register()
     RegisterAttribute("lightType", &Light::LightTypeAttr, &Light::SetLightTypeAttr, (int)DEFAULT_LIGHTTYPE, lightTypeNames);
     RegisterRefAttribute("color", &Light::GetColor, &Light::SetColor, DEFAULT_COLOR);
     RegisterAttribute("range", &Light::Range, &Light::SetRange, DEFAULT_RANGE);
-    RegisterAttribute("fov", &Light::Fov, &Light::SetFov, DEFAULT_SPOT_FOV);
-    RegisterAttribute("fadeStart", &Light::FadeStart, &Light::SetFadeStart, DEFAULT_FADE_START);
-    RegisterAttribute("shadowMapSize", &Light::ShadowMapSize, &Light::SetShadowMapSize, DEFAULT_SHADOWMAP_SIZE);
-    RegisterAttribute("shadowFadeStart", &Light::ShadowFadeStart, &Light::SetShadowFadeStart, DEFAULT_FADE_START);
-    RegisterAttribute("shadowCascadeSplit", &Light::ShadowCascadeSplit, &Light::SetShadowCascadeSplit, DEFAULT_SHADOW_CASCADE_SPLIT);
+    RegisterAttribute("fov", &Light::Fov, &Light::SetFov, DEFAULT_SPOT_FOV)->SetRange(0.0f, 180.0f);
+    RegisterAttribute("fadeStart", &Light::FadeStart, &Light::SetFadeStart, DEFAULT_FADE_START)->SetRange(0.0f, 1.0f);
+    RegisterAttribute("shadowResolution", &Light::ShadowResolution, &Light::SetShadowResolution, DEFAULT_SHADOW_RESOLUTION)->SetRange(MIN_SHADOW_RESOLUTION, 1.0f);
+    RegisterAttribute("shadowFadeStart", &Light::ShadowFadeStart, &Light::SetShadowFadeStart, DEFAULT_FADE_START)->SetRange(0.0f, 1.0f);
+    RegisterAttribute("shadowSplitDistance", &Light::ShadowSplitDistance, &Light::SetShadowSplitDistance, DEFAULT_SHADOW_SPLIT_DISTANCE);
     RegisterAttribute("shadowMaxDistance", &Light::ShadowMaxDistance, &Light::SetShadowMaxDistance, DEFAULT_SHADOW_MAX_DISTANCE);
-    RegisterAttribute("shadowMaxStrength", &Light::ShadowMaxStrength, &Light::SetShadowMaxStrength, DEFAULT_SHADOW_MAX_STRENGTH);
+    RegisterAttribute("shadowMaxStrength", &Light::ShadowMaxStrength, &Light::SetShadowMaxStrength, DEFAULT_SHADOW_MAX_STRENGTH)->SetRange(0.0f, 1.0f);
     RegisterAttribute("shadowQuantize", &Light::ShadowQuantize, &Light::SetShadowQuantize, DEFAULT_SHADOW_QUANTIZE);
     RegisterAttribute("shadowMinView", &Light::ShadowMinView, &Light::SetShadowMinView, DEFAULT_SHADOW_MIN_VIEW);
     RegisterAttribute("shadowCullSize", &Light::ShadowCullSize, &Light::SetShadowCullSize, DEFAULT_SHADOW_CULL_SIZE);
-    RegisterAttribute("depthBias", &Light::DepthBias, &Light::SetDepthBias, DEFAULT_DEPTH_BIAS);
-    RegisterAttribute("slopeScaleBias", &Light::SlopeScaleBias, &Light::SetSlopeScaleBias, DEFAULT_SLOPESCALE_BIAS);
+    RegisterAttribute("shadowDepthBias", &Light::ShadowDepthBias, &Light::SetShadowDepthBias, DEFAULT_SHADOW_DEPTH_BIAS);
+    RegisterAttribute("shadowSlopeScaleBias", &Light::ShadowSlopeScaleBias, &Light::SetShadowSlopeScaleBias, DEFAULT_SHADOW_SLOPESCALE_BIAS);
 }
 
 void Light::SetLightType(LightType type)
@@ -168,9 +173,10 @@ void Light::SetFadeStart(float start)
     fadeStart = Clamp(start, 0.0f, 1.0f - M_EPSILON);
 }
 
-void Light::SetShadowMapSize(int size)
+void Light::SetShadowResolution(float resolution)
 {
-    shadowMapSize = NextPowerOfTwo(Max(1, size));
+    float divisor = roundf(1.0f / Clamp(resolution, MIN_SHADOW_RESOLUTION, 1.0f));
+    shadowResolution = 1.0f / divisor;
 }
 
 void Light::SetShadowFadeStart(float start)
@@ -178,9 +184,9 @@ void Light::SetShadowFadeStart(float start)
     shadowFadeStart = Clamp(start, 0.0f, 1.0f - M_EPSILON);
 }
 
-void Light::SetShadowCascadeSplit(float split)
+void Light::SetShadowSplitDistance(float distance_)
 {
-    shadowCascadeSplit = Clamp(split, M_EPSILON, 1.0f - M_EPSILON);
+    shadowSplitDistance = Max(distance_, 0.0f);
 }
 
 void Light::SetShadowMaxDistance(float distance_)
@@ -208,24 +214,14 @@ void Light::SetShadowCullSize(float size)
     shadowCullSize = Max(size, 0.0f);
 }
 
-void Light::SetDepthBias(float bias)
+void Light::SetShadowDepthBias(float bias)
 {
-    depthBias = Max(bias, 0.0f);
+    shadowDepthBias = Max(bias, 0.0f);
 }
 
-void Light::SetSlopeScaleBias(float bias)
+void Light::SetShadowSlopeScaleBias(float bias)
 {
-    slopeScaleBias = Max(bias, 0.0f);
-}
-
-IntVector2 Light::TotalShadowMapSize() const
-{
-    if (lightType == LIGHT_DIRECTIONAL)
-        return IntVector2(shadowMapSize * 2, shadowMapSize);
-    else if (lightType == LIGHT_POINT)
-        return IntVector2(shadowMapSize * 3, shadowMapSize * 2);
-    else
-        return IntVector2(shadowMapSize, shadowMapSize);
+    shadowSlopeScaleBias = Max(bias, 0.0f);
 }
 
 Color Light::EffectiveColor() const
@@ -257,7 +253,7 @@ float Light::ShadowStrength() const
 
 Vector2 Light::ShadowCascadeSplits() const
 {
-    return Vector2(shadowCascadeSplit * shadowMaxDistance, shadowMaxDistance);
+    return Vector2(shadowSplitDistance, shadowMaxDistance);
 }
 
 Vector4 Light::ShadowParameters() const
@@ -343,9 +339,9 @@ void Light::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxD
 void Light::RenderDebug(DebugRenderer* debug) const
 {
     if (lightType == LIGHT_SPOT)
-        debug->AddFrustum(WorldFrustum(), color, false);
+        debug->AddFrustum(WorldFrustum(), color);
     else if (lightType == LIGHT_POINT)
-        debug->AddSphere(WorldSphere(), color, false);
+        debug->AddSphere(WorldSphere(), color);
 }
 
 void Light::PostTransformUpdate(uint32_t threadIndex)
@@ -398,7 +394,7 @@ void Light::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& result, Cam
     {
         shadowMap = result.shadowMap;
         shadowTexture = result.shadowMap->textures[ShadowTextureIndex()];
-        SetupShadowViews(camera, result.lastCombinedBounds);
+        SetupShadowViews(camera, result.lastReceiverBoundsValid ? result.lastReceiverBounds : nullptr);
     }
     else
     {
@@ -408,7 +404,7 @@ void Light::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& result, Cam
     }
 }
 
-void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombinedBounds)
+void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiverBounds)
 {
     size_t numViews = 1;
     if (lightType == LIGHT_DIRECTIONAL)
@@ -445,16 +441,28 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
             Quaternion shadowCameraRot = node->WorldRotation();
             view.shadowCamera.SetWorldTransform(mainCamera->WorldPosition() - extrusionDistance * node->WorldDirection(), shadowCameraRot);
 
-            // Calculate main camera shadowed frustum in light's view space
+            // Calculate the portion of the main camera's frustum covered by the cascade
             Frustum splitFrustum = mainCamera->WorldSplitFrustum(view.splitMinZ, view.splitMaxZ);
             BoundingBox shadowBox;
             shadowBox.Define(splitFrustum.Transformed(view.shadowCamera.ViewMatrix()));
 
-            // Focus on visible geometry if possible
-            if (lastCombinedBounds.IsDefined())
+            // Focus on the visible geometry within this cascade if possible
+            if (lastReceiverBounds)
             {
+                const BoundingBox& receiverBounds = lastReceiverBounds[i];
+
+                // If there was no visible geometry in the cascade, skip rendering the view
+                if (!receiverBounds.IsDefined())
+                {
+                    view.render = false;
+                    continue;
+                }
+
+                float margin = DIR_SHADOW_RECEIVER_MARGIN + DIR_SHADOW_RECEIVER_MARGIN_RATIO * receiverBounds.Size().Length();
+                Vector3 marginVec(margin, margin, margin);
+
                 Polyhedron frustumVolume(splitFrustum);
-                frustumVolume.Clip(lastCombinedBounds);
+                frustumVolume.Clip(BoundingBox(receiverBounds.min - marginVec, receiverBounds.max + marginVec));
 
                 // If volume became empty, skip rendering the view
                 if (frustumVolume.Empty())
@@ -486,9 +494,10 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox& lastCombined
 
             Vector3 center = shadowBox.Center();
             Vector3 boxSize = shadowBox.Size();
-            // Final shadow map size is not known yet, estimate from the requested size and the cascade texture size
-            float texels = (float)Min(shadowMapSize, shadowTexture->Height());
-            Vector2 size(DirShadowViewSize(boxSize.x, texels), DirShadowViewSize(boxSize.y, texels));
+            // Final shadow map size is not known yet, estimate from the cascade texture size
+            float texels = (float)shadowTexture->Height();
+            float maxDimension = DirShadowViewSize(Max(boxSize.x, boxSize.y), texels);
+            Vector2 size(maxDimension, maxDimension);
 
             view.shadowCamera.SetOrthoSize(size);
             view.shadowCamera.SetZoom(1.0f);
@@ -632,16 +641,15 @@ void Light::FinalizeShadowViews()
 
                 // Shrink the view per axis only if the quantized size becomes smaller, to not lose resolution from padding & quantization
                 float texels = (float)actualShadowMapSize;
-                float focusSizeX = DirShadowViewSize(Max(focusMax.x - focusMin.x, 0.0f), texels);
-                float focusSizeY = DirShadowViewSize(Max(focusMax.y - focusMin.y, 0.0f), texels);
-                if (focusSizeX < size.x)
+                float focusSize = DirShadowViewSize(Max(Max(focusMax.x - focusMin.x, 0.0f), Max(focusMax.y - focusMin.y, 0.0f)), texels);
+                if (focusSize < size.x)
                 {
-                    size.x = focusSizeX;
+                    size.x = focusSize;
                     viewPos.x = 0.5f * (focusMin.x + focusMax.x);
                 }
-                if (focusSizeY < size.y)
+                if (focusSize < size.y)
                 {
-                    size.y = focusSizeY;
+                    size.y = focusSize;
                     viewPos.y = 0.5f * (focusMin.y + focusMax.y);
                 }
 
@@ -747,9 +755,9 @@ float Light::DirShadowViewSize(float size, float texels) const
 {
     // Pad so that the original area stays inside the sampling margin after texel snapping
     size *= texels / Max(texels - 2.0f * DIR_SHADOW_PADDING, 1.0f);
-    // Quantize to reduce shimmering
-    float steps = ceilf(sqrtf(size / shadowQuantize));
-    return Max(steps * steps * shadowQuantize, shadowMinView);
+    float sqrtQuantize = sqrtf(shadowQuantize);
+    float sqrtSize = ceilf(sqrtf(size) / sqrtQuantize) * sqrtQuantize;
+    return Max(sqrtSize * sqrtSize, shadowMinView);
 }
 
 void Light::FillData(LightData& data) const
@@ -790,13 +798,39 @@ Matrix4 Light::PointShadowMatrix() const
     return shadowMatrix;
 }
 
+int Light::ShadowMapSize() const
+{
+    if (!shadowMap)
+        return 0;
+    
+    int textureSize = shadowMap->textures[ShadowTextureIndex()]->Height();
+    if (lightType != LIGHT_DIRECTIONAL)
+        textureSize = (int)(textureSize * shadowResolution);
+    
+    return textureSize;
+}
+
 void Light::AllocateShadowRect()
 {
     if (!shadowMap)
         return;
 
-    IntVector2 request = TotalShadowMapSize();
-    AreaAllocator& allocator = shadowMap->allocators[ShadowTextureIndex()];
+    uint32_t index = ShadowTextureIndex();
+    int size = ShadowMapSize();
+    IntVector2 request(size, size);
+
+    switch (lightType)
+    {
+    case LIGHT_DIRECTIONAL:
+        request.x *= 2;
+        break;
+    case LIGHT_POINT:
+        request.x *= 3;
+        request.y *= 2;
+        break;
+    }
+
+    AreaAllocator& allocator = shadowMap->allocators[index];
 
     // If light already has its preferred shadow rect from the previous frame, try to reallocate it for shadow map caching
     IntRect oldRect = shadowRect;

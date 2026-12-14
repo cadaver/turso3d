@@ -51,7 +51,7 @@ public:
     /// Change parent, keeping the local transform. Null parents to the scene root. Cyclical parenting is refused.
     void SetParent(Node* newParent);
 
-    /// Create a component by typeid. A node holds one drawable, one physical and one logic component; an existing component of the same category is replaced, unless already of the same type, in which case it is returned. Not allowed during threaded PostUpdate.
+    /// Create a component by typeid. A node holds one drawable, one physical and one logic component; an existing component of the same category is replaced, unless already of the same type, in which case it is returned. Return null if the type is not registered. Not allowed during threaded PostUpdate.
     Component* CreateComponent(uint32_t typeId);
     void RemoveComponent(uint32_t typeId);
     void RemoveAllComponents();
@@ -111,7 +111,7 @@ public:
     Node* FindChild(const std::string& name = JSONValue::emptyString, bool recursive = true) const;
     Node* FindChild(const char* name, bool recursive = true) const;
     Node* FindChild(StringHash nameHash, bool recursive = true) const;
-    /// Return a node's component by typeId or null if not found. Use Drawable or Logic type to return any eligible component in category; otherwise type needs to match exactly.
+    /// Return a node's component by typeId or null if not found. If type has been registered as a derived type, querying for the base class works too.
     Component* GetComponent(uint32_t typeId) const;
     /// Find first occurrence of a component in self or in child nodes. Optionally recurse into the child hierarchy if not found.
     Component* FindComponent(uint32_t typeId, bool recursive = true) const;

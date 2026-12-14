@@ -10,6 +10,7 @@
 #include <tracy/Tracy.hpp>
 
 static size_t activeTextureUnit = M_MAX_UINT;
+static uint8_t updateTextureUnit = 0;
 static uint32_t activeTargets[MAX_TEXTURE_UNITS];
 static Texture* boundTextures[MAX_TEXTURE_UNITS];
 
@@ -404,7 +405,7 @@ bool Texture::SetData(size_t level, const IntBox& box, const ImageLevel& data)
 
     if (multisample > 1)
     {
-        LOGERROR("Cannot set data on multisampled texture");
+        LOGERROR("Can not set data on multisampled texture");
         return false;
     }
 
@@ -480,12 +481,18 @@ void Texture::GenerateMipmap()
 
 void Texture::Bind(uint8_t unit)
 {
+    if (unit >= MAX_TEXTURE_UNITS)
+        return;
+
+    // Perform pending updates using the same texture unit, so that a texture that was already bound to another unit for rendering stays bound
+    updateTextureUnit = unit;
     if (HasQueuedData())
         Gfx::FlushQueuedData(this);
     if (samplerDirty)
         ApplySampler();
+    updateTextureUnit = 0;
 
-    if (unit >= MAX_TEXTURE_UNITS || !texture || boundTextures[unit] == this)
+    if (!texture || boundTextures[unit] == this)
         return;
 
     if (activeTextureUnit != unit)
@@ -549,7 +556,7 @@ uint32_t Texture::GPUTarget() const
 
 void Texture::ForceBind()
 {
-    uint8_t unit = 0;
+    uint8_t unit = updateTextureUnit;
 
     if (activeTextureUnit != unit)
     {

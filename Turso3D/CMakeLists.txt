@@ -29,18 +29,24 @@ add_engine_directory (Scene)
 add_engine_directory (UI)
 add_engine_directory_group (. "")
 
-add_definitions (-DSDL_MAIN_HANDLED)
-
-if (TURSO3D_TRACY)
-    add_definitions (-DTRACY_ENABLE)
-endif ()
-
 add_library (${TARGET_NAME} ${SOURCE_FILES})
+
+# Define global preprocessor defines
+target_compile_definitions(${TARGET_NAME} PUBLIC SDL_MAIN_HANDLED)
+if (TURSO3D_EDITOR)
+    target_compile_definitions(${TARGET_NAME} PUBLIC TURSO3D_EDITOR)
+endif ()
+if (TURSO3D_GLTF)
+    target_compile_definitions(${TARGET_NAME} PUBLIC TURSO3D_GLTF)
+endif ()
 
 target_include_directories (${TARGET_NAME} PUBLIC .)
 
 if (NOT EMSCRIPTEN)
     target_link_libraries (${TARGET_NAME} PUBLIC GLEW)
 endif ()
+if (TURSO3D_GLTF)
+    target_link_libraries (${TARGET_NAME} PUBLIC Cgltf)
+endif ()
 
-target_link_libraries (${TARGET_NAME} PUBLIC Cgltf ImGui Jolt MeshOptimizer MojoAL SDL3-static STB Tracy)
+target_link_libraries (${TARGET_NAME} PUBLIC ImGui Jolt MeshOptimizer MojoAL SDL3-static STB Tracy)

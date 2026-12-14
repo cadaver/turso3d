@@ -13,6 +13,15 @@
 static std::map<uint32_t, std::vector<Actor*> > actorsByType;
 static PointsCallback pointsCallback = nullptr;
 
+static const char* sideNames[] =
+{
+    "undamageable",
+    "neutral",
+    "player",
+    "enemy",
+    nullptr
+};
+
 Actor::Actor() :
     rigidBody(nullptr),
     actorType(0),
@@ -39,8 +48,10 @@ Actor::~Actor()
 
 void Actor::Register()
 {
+    // Abstract type without allocator, only used for copying the common attributes to the actual actor types
     RegisterType(Actor::TypeIdStatic(), Actor::TypeNameStatic(), nullptr);
-    RegisterAttribute("side", &Actor::Side, &Actor::SetSide);
+    CopyBaseAttributes<Actor, Logic>();
+    RegisterAttribute("side", &Actor::Side, &Actor::SetSide, 0, sideNames);
     RegisterAttribute("health", &Actor::Health, &Actor::SetHealth, -1);
     // In gameplay SetMaxHealth() sets also the current health. Use separate function for serialization
     RegisterAttribute("maxHealth", &Actor::MaxHealth, &Actor::SetMaxHealthAttr, -1);

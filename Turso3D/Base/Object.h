@@ -6,6 +6,7 @@
 #include "RefPtr.h"
 
 #include <string>
+#include <vector>
 
 const uint32_t NO_TYPEID = 0x0;
 
@@ -61,17 +62,23 @@ public:
     /// Free object instance. For a registered type, should always be used instead of delete.
     void Free();
 
-    /// Register a type with an allocator. Takes ownership of the allocator.
+    /// Register a type with an allocator. Takes ownership of the allocator. A null allocator registers an abstract type, which has a name but can not be allocated.
     static void RegisterType(uint32_t typeId, const std::string& name, AllocatorBase* allocator);
-    /// Allocate by typeid. For a registered type, this or the type-specific Allocate() should always be used instead of new. Return null if type not registered.
+    /// Register type to be derived from another to be able to query for components by the base class.
+    static void RegisterDerivedType(uint32_t typeId, uint32_t baseTypeId);
+    /// Allocate by typeid. For a registered type, this or the type-specific Allocate() should always be used instead of new. Return null if type not registered or is abstract.
     static Object* Allocate(uint32_t typeId);
     static bool IsRegistered(uint32_t typeId);
+    /// Return typeids of all registered types that can be allocated, in ascending order.
+    static std::vector<uint32_t> RegisteredTypes();
     /// Return typeid by name, or NO_TYPEID if not registered.
     static uint32_t FindTypeId(const std::string& name);
     /// Return typeid by name, or NO_TYPEID if not registered.
     static uint32_t FindTypeId(const char* name);
     /// Return type name by typeid, or empty if not registered.
     static const std::string& FindTypeName(uint32_t typeId);
+    /// Return whether a type has been registered to derive from the base type. Also returns true if the types are the same.
+    static bool IsDerivedType(uint32_t typeId, uint32_t baseTypeId);
 
     /// Register a type with a default capacity allocator.
     template <class T> static void RegisterType()

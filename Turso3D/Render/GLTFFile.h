@@ -13,7 +13,25 @@ class Model;
 class Texture;
 struct NodeDesc;
 
-/// Container for render resources and node hierarchy descriptions loaded from .gltf or .glb files. Stores the sub-resources into the Cache. Materials use the PBR shader (Shaders/PBR.glsl) with defines for the textures in use.
+/// Encoded image of a texture in a GLTF file.
+struct GLTFImageData
+{
+    GLTFImageData() :
+        imageIndex(M_MAX_UINT)
+    {
+    }
+
+    /// Index of the image in the GLTF, or M_MAX_UINT if the texture has no supported image. Several textures can use the same image.
+    uint32_t imageIndex;
+    /// File extension according to the image format, for example ".png".
+    std::string extension;
+    /// File name relative to the GLTF file if the image is an external file. In that case the data is empty.
+    std::string uri;
+    /// Encoded image file contents.
+    std::vector<uint8_t> data;
+};
+
+/// Container for render resources and node hierarchy descriptions loaded from .gltf or .glb files. Stores the sub-resources into the Cache. Materials use the PBR shader (Shaders/PBR.glsl) with defines for the textures in use. If TURSO3D_GLTF is disabled, this class is still compiled, but loading will be a no-op.
 class GLTFFile : public Resource
 {
     OBJECT(TYPEID_GLTFFILE, GLTFFile);
@@ -39,6 +57,8 @@ public:
     const std::vector<NodeDesc>& RootNodes() const { return rootNodes;}
     /// Return the first root node or null if none.
     const NodeDesc* FirstRootNode() const { return rootNodes.size() ? &rootNodes[0] : nullptr; }
+    /// Read the encoded images of the textures from the file again, indexed like Textures(), for example to save them as files without converting. Return false if the file could not be read.
+    bool ReadImageData(std::vector<GLTFImageData>& dest) const;
 
 private:
     std::vector<RefPtr<Model> > models;

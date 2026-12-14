@@ -474,7 +474,7 @@ void Render()
     for (int i = 0; i < drawData->CmdListsCount; ++i)
     {
         const ImDrawList* cmdList = drawData->CmdLists[i];
-        memcpy(&vertices[vertexPos], cmdList->VtxBuffer.Data, cmdList->VtxBuffer.Size * sizeof(ImDrawVert));
+        memcpy(vertices.data() + vertexPos, cmdList->VtxBuffer.Data, cmdList->VtxBuffer.Size * sizeof(ImDrawVert));
         for (int j = 0; j < cmdList->IdxBuffer.Size; ++j)
             indices[indexPos + j] = (uint32_t)(cmdList->IdxBuffer.Data[j] + vertexPos);
         vertexPos += cmdList->VtxBuffer.Size;

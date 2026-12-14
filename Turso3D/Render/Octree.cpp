@@ -69,6 +69,7 @@ void Octree::SetSize(const BoundingBox& worldBounds_, uint8_t levels)
     CollectDrawables(allDrawables, &root);
     for (auto it = allDrawables.begin(); it != allDrawables.end(); ++it)
         (*it)->ResetOctant();
+    root.drawables.clear();
 
     for (uint32_t i = 0; i < NUM_OCTANTS; ++i)
         RemoveOctant(root.children[i]);
@@ -211,7 +212,7 @@ void Octree::Remove(Drawable* drawable)
     {
         drawable->SetOctant(nullptr);
         MarkContentDirty(Tasks::ThreadIndex(), oldOctant);
-        if (oldOctant->IsEmpty() && !oldOctant->numChildren)
+        if (oldOctant != &root && oldOctant->IsEmpty() && !oldOctant->numChildren)
             RemoveOctant(oldOctant);
     }
 
@@ -296,16 +297,13 @@ void Octree::RenderDebug(DebugRenderer* debug, const Octant* octant, bool showIn
         Vector3 halfSize = octant->insertBounds.Size() * 0.25f;
         // "Undo" the loose expansion for debug rendering
         BoundingBox tightBounds(octant->insertBounds.min + halfSize, octant->insertBounds.max - halfSize);
-        debug->AddBoundingBox(tightBounds, Color(0.5f, 0.5f, 0.5f, 0.5f), false);
+        debug->AddBoundingBox(tightBounds, Color::GRAY);
     }
 
     for (auto it = octant->drawables.begin(); it != octant->drawables.end(); ++it)
     {
-        // Only do frustum test now if also meant to show invisible (occlusion culled) drawables
-        if (showInvisible && !debug->IsInside(scene->worldBounds[*it]))
-            continue;
         Drawable* drawable = static_cast<Drawable*>(scene->drawables[*it].Get());
-        if (showInvisible || drawable->IsVisible())
+        if (drawable->IsVisible())
             drawable->RenderDebug(debug);
     }
 

@@ -3,6 +3,8 @@
 #pragma once
 
 #include "../Base/AutoPtr.h"
+#include "../Math/Math.h"
+#include "../Math/Vector3.h"
 #include "../Scene/Serializable.h"
 
 #include <atomic>

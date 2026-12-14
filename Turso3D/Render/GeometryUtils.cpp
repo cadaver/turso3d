@@ -152,7 +152,7 @@ RefPtr<Model> GenerateOccluderModel(Model* src, uint32_t targetNumIndices, uint6
 
     Geometry* outGeom = new Geometry;
     outGeom->cpuPositionData = new Vector3[outVertices.size()];
-    memcpy(outGeom->cpuPositionData.Get(), outVertices.data(), outVertices.size() * sizeof(Vector3));
+    memcpy((void*)outGeom->cpuPositionData.Get(), outVertices.data(), outVertices.size() * sizeof(Vector3));
     outGeom->cpuIndexSize = outVertices.size() <= 65536 ? sizeof(uint16_t) : sizeof(uint32_t);
     outGeom->cpuIndexData = new uint8_t[outIndices.size() * outGeom->cpuIndexSize];
     ConvertIndices(outGeom->cpuIndexData, outGeom->cpuIndexSize, outIndices.data(), sizeof(uint32_t), outIndices.size());

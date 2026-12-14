@@ -99,7 +99,7 @@ struct Batch
     {
         uint64_t passId = ((size_t)pass >> 4) & 0xffff;
         uint64_t geomId = ((size_t)geometry >> 4) & 0xffff;
-        uint8_t depthBucket = (uint8_t)(scaledDistance * 31.0f);
+        uint8_t depthBucket = (uint8_t)(scaledDistance * 15.0f);
         // depthBucket is not clamped, so leave bits before the sortGroup
         sortKey = ((uint64_t)sortGroup << 48) | ((uint64_t)depthBucket << 35) | ((uint64_t)programBits << 32) | (passId << 16) | geomId;
     }
@@ -262,8 +262,14 @@ struct MainBatchResult : public BatchResult
     /// Billboard vertices of opaque and alpha batches, to be allocated by View for writing during sort.
     uint32_t opaqueBillboardVertices;
     uint32_t alphaBillboardVertices;
-    BoundingBox combinedBounds;
-    BoundingBox lastCombinedBounds;
+    /// World space bounding boxes of the directional light cascade split frustums, used to clip the visible geometry bounds. Undefined if not in use. Set by View.
+    BoundingBox cascadeClipBounds[2];
+    /// Visible geometry bounds clipped to each cascade's clip bounds.
+    BoundingBox receiverBounds[2];
+    /// Last frame's combined clipped visible geometry bounds for focusing directional light shadows. Set by View.
+    BoundingBox lastReceiverBounds[2];
+    /// Whether the last frame's bounds are valid. If not, directional light shadows are not focused.
+    bool lastReceiverBoundsValid;
     std::vector<Light*> lights;
     ShadowMap* shadowMap;
 
@@ -275,10 +281,31 @@ struct MainBatchResult : public BatchResult
         alphaSkinInstances = 0;
         opaqueBillboardVertices = 0;
         alphaBillboardVertices = 0;
-        combinedBounds.Undefine();
+        receiverBounds[0].Undefine();
+        receiverBounds[1].Undefine();
         alphaBatches.clear();
         lights.clear();
         shadowMap = nullptr;
+    }
+
+    /// Merge a visible drawable's world bounds to the receiver bounds of each cascade it overlaps. Clipping to the cascades keeps the bounds tight, and makes them change continuously as drawables move out of view.
+    void MergeReceiverBounds(const BoundingBox& worldBounds)
+    {
+        // Early-out if no shadow rendering
+        if (!shadowMap)
+            return;
+
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const BoundingBox& clip = cascadeClipBounds[i];
+            if (worldBounds.max.x < clip.min.x || worldBounds.min.x > clip.max.x || worldBounds.max.y < clip.min.y || worldBounds.min.y > clip.max.y ||
+                worldBounds.max.z < clip.min.z || worldBounds.min.z > clip.max.z)
+                continue;
+
+            BoundingBox clipped(worldBounds);
+            clipped.Clip(clip);
+            receiverBounds[i].Merge(clipped);
+        }
     }
 
     void AddAlphaBatch(const Batch& batch)

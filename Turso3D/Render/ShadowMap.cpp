@@ -48,6 +48,8 @@ void ShadowMap::RenderDebug(const IntRect& viewport)
         debugProgram = shader->CreateProgram();
     }
 
+    IntRect savedViewport = Gfx::Viewport();
+
     IntRect cascadeViewport(viewport.left, viewport.top, viewport.right - viewport.Width() / 3, viewport.bottom);
     IntRect atlasViewport(cascadeViewport.right, viewport.top, viewport.right, viewport.bottom);
 
@@ -60,6 +62,8 @@ void ShadowMap::RenderDebug(const IntRect& viewport)
     Gfx::SetTexture(0, textures[1]);
     Gfx::DrawQuad();
     Gfx::SetTexture(0, nullptr);
+
+    Gfx::SetViewport(savedViewport);
 }
 
 bool ShadowMap::IsInitialized() const

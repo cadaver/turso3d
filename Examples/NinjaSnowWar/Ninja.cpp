@@ -564,6 +564,12 @@ void Ninja::FindNewTarget()
     }
 }
 
+void Ninja::SetTargetAttr(uint32_t newTargetId)
+{
+    target.Reset();
+    pendingTargetId = newTargetId;
+}
+
 uint32_t Ninja::TargetAttr() const
 {
     return target ? target->GetNode()->Id() : 0;

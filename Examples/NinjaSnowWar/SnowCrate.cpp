@@ -27,18 +27,26 @@ void SnowCrate::Init()
 {
     Actor::Init();
 
-    rigidBody = node->CreateComponent<RigidBody>();
-    rigidBody->SetMass(200.0f);
-    rigidBody->SetFriction(0.5f);
-    rigidBody->SetRestitution(0.0f);
-    rigidBody->SetBoxShape(Vector3(0.8f, 0.8f, 0.8f));
-    // The crate counts as world geometry, so that ninjas can stand on it and the camera collides with it
-    rigidBody->SetCollisionLayer(COLLISION_WORLD);
+    // When loading, the other components already exist with their saved settings. Set defaults only for missing components
+    rigidBody = node->GetComponent<RigidBody>();
+    if (!rigidBody)
+    {
+        rigidBody = node->CreateComponent<RigidBody>();
+        rigidBody->SetMass(200.0f);
+        rigidBody->SetFriction(0.5f);
+        rigidBody->SetRestitution(0.0f);
+        rigidBody->SetBoxShape(Vector3(0.8f, 0.8f, 0.8f));
+        // The crate counts as world geometry, so that ninjas can stand on it and the camera collides with it
+        rigidBody->SetCollisionLayer(COLLISION_WORLD);
+    }
 
-    StaticModel* staticModel = node->CreateComponent<StaticModel>();
-    staticModel->SetModel(Cache::Load<Model>("SnowCrate.mdl"));
-    staticModel->SetMaterial(Cache::Load<Material>("SnowCrate.json"));
-    staticModel->SetCastShadows(true);
+    if (!node->GetComponent<Drawable>())
+    {
+        StaticModel* staticModel = node->CreateComponent<StaticModel>();
+        staticModel->SetModel(Cache::Load<Model>("SnowCrate.mdl"));
+        staticModel->SetMaterial(Cache::Load<Material>("SnowCrate.json"));
+        staticModel->SetCastShadows(true);
+    }
 }
 
 void SnowCrate::Update(float /*deltaTime*/)

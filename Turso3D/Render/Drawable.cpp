@@ -42,7 +42,6 @@ void Drawable::Register()
     RegisterAttribute("maxDistance", &Drawable::MaxDistance, &Drawable::SetMaxDistance, 0.0f);
     RegisterAttribute("viewLayer", &Drawable::ViewLayer, &Drawable::SetViewLayer, DEFAULT_VIEWLAYER);
     RegisterAttribute("castShadows", &Drawable::CastShadows, &Drawable::SetCastShadows, false);
-    RegisterAttribute("occluder", &Drawable::IsOccluder, &Drawable::SetOccluder, false);
 }
 
 void Drawable::SetOccluder(bool enable)
@@ -101,7 +100,7 @@ void Drawable::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float m
 
 void Drawable::RenderDebug(DebugRenderer* debug) const
 {
-    debug->AddBoundingBox(scene->worldBounds[id], Color::GREEN, false);
+    debug->AddBoundingBox(scene->worldBounds[id], Color::GREEN);
 }
 
 void Drawable::SetOctant(Octant* newOctant)

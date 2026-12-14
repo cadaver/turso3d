@@ -147,7 +147,10 @@ std::string ViewStats::ToString() const
 
 View::View() :
     clusterFrustumsDirty(true),
-    occlusionActive(false)
+    occlusionActive(false),
+    lastReceiverBoundsValid(false),
+    receiverBoundsValid(false),
+    lastDirLightSplits(Vector2::ZERO)
 {
     clusterCullData = new ClusterCullData[NUM_CLUSTER_X * NUM_CLUSTER_Y * NUM_CLUSTER_Z];
     clusterData = new uint8_t[MAX_LIGHTS_CLUSTER * NUM_CLUSTER_X * NUM_CLUSTER_Y * NUM_CLUSTER_Z];
@@ -161,10 +164,10 @@ View::~View()
 
 void View::ResetLastBounds()
 {
-    lastCombinedBounds.Undefine();
+    lastReceiverBoundsValid = false;
 }
 
-void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_)
+void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_, bool collectOccluded_)
 {
     ZoneScoped;
 
@@ -186,17 +189,36 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     camera = camera_;
     shadowMap = shadowMap_ && shadowMap_->IsInitialized() ? shadowMap_ : nullptr;
     occlusionBuffer = occlusionBuffer_;
+    collectOccluded = collectOccluded_;
 
-    // If no bounds calculated yet, use the whole octree
-    if (!lastCombinedBounds.IsDefined() && scene)
-        lastCombinedBounds.Define(scene->GetOctree()->Root()->insertBounds);
+    // Calculate the directional light cascade clip bounds for this frame's visible geometry bounds. The directional light is not known yet, so use the last frame's cascade splits
+    BoundingBox cascadeClipBounds[2];
+    receiverBoundsValid = camera && lastDirLightSplits.y > 0.0f;
+    if (receiverBoundsValid)
+    {
+        for (size_t i = 0; i < 2; ++i)
+        {
+            float minZ = Max(camera->NearClip(), i == 0 ? 0.0f : lastDirLightSplits.x);
+            float maxZ = Min(camera->FarClip(), i == 0 ? lastDirLightSplits.x : lastDirLightSplits.y);
+            // If the cascade is degenerate, leave the clip bounds undefined, so that no geometry is counted for it
+            if (maxZ > minZ)
+                cascadeClipBounds[i].Define(camera->WorldSplitFrustum(minZ, maxZ));
+        }
+    }
 
     for (auto it = batchResults.begin(); it != batchResults.end(); ++it)
     {
         it->Clear();
         it->shadowMap = shadowMap;
-        it->lastCombinedBounds = lastCombinedBounds;
+        it->cascadeClipBounds[0] = cascadeClipBounds[0];
+        it->cascadeClipBounds[1] = cascadeClipBounds[1];
+        it->lastReceiverBounds[0] = lastReceiverBounds[0];
+        it->lastReceiverBounds[1] = lastReceiverBounds[1];
+        it->lastReceiverBoundsValid = lastReceiverBoundsValid;
     }
+
+    for (auto it = occludedBounds.begin(); it != occludedBounds.end(); ++it)
+        it->clear();
 
     finalOpaqueBatches.clear();
     finalAlphaBatches.clear();
@@ -243,7 +265,7 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     cullTaskIdx.store(0);
     drawableTaskIdx.store(0);
     uint8_t rootPlaneMask = 0x3f;
-    if (IsOctantVisible(root, rootPlaneMask))
+    if (IsOctantVisible(0, root, rootPlaneMask))
         QueueCullOctantsTask(root, rootPlaneMask);
 
     DefineClusterFrustums();
@@ -282,7 +304,7 @@ void View::RenderShadowMaps(float depthBiasMul, float slopeScaleBiasMul)
         Gfx::SetFrameBuffer(&shadowMap->buffers[light->ShadowTextureIndex()]);
         Gfx::Clear(false, true, view->viewport);
         Gfx::SetViewport(view->viewport);
-        Gfx::SetDepthBias(depthBiasMul * light->DepthBias(), slopeScaleBiasMul * light->SlopeScaleBias());
+        Gfx::SetDepthBias(depthBiasMul * light->ShadowDepthBias(), slopeScaleBiasMul * light->ShadowSlopeScaleBias());
 
         UpdatePerViewUniforms(&view->shadowCamera, false);
         RenderBatches(view->batchResult.opaqueBatches, stats.shadowBatches, stats.shadowTriangles);
@@ -329,9 +351,20 @@ void View::RenderAlpha()
     RenderBatches(finalAlphaBatches, stats.alphaBatches, stats.alphaTriangles);
 }
 
+std::vector<const BoundingBox*> View::OccludedBounds() const
+{
+    std::vector<const BoundingBox*> ret;
+
+    for (auto it = occludedBounds.begin(); it != occludedBounds.end(); ++it)
+        ret.insert(ret.end(), it->begin(), it->end());
+
+    return ret;
+}
+
 void View::InitTasks()
 {
     batchResults.resize(Tasks::NumThreads());
+    occludedBounds.resize(Tasks::NumThreads());
 
     // Culling tasks are acquired from worker threads, so preallocate them
     for (uint32_t i = 0; i < MAX_CULL_TASKS + 1; ++i)
@@ -384,7 +417,7 @@ void View::PrepareOcclusion()
     occlusionActive = true;
 }
 
-bool View::IsOctantVisible(Octant* octant, uint8_t& planeMask) const
+bool View::IsOctantVisible(uint32_t threadIndex, Octant* octant, uint8_t& planeMask)
 {
     if (planeMask)
     {
@@ -396,7 +429,11 @@ bool View::IsOctantVisible(Octant* octant, uint8_t& planeMask) const
 
     // An occluded octant skips its whole subtree. Bounds containing the camera are always visible.
     if (occlusionActive && !occlusionBuffer->IsVisible(octant->contentBounds))
+    {
+        if (collectOccluded)
+            occludedBounds[threadIndex].push_back(&octant->contentBounds);
         return false;
+    }
 
     return true;
 }
@@ -430,7 +467,7 @@ void View::CullOctantsRecursive(uint32_t threadIndex, DrawableBatch& batch, Octa
             continue;
 
         uint8_t childPlaneMask = planeMask;
-        if (!IsOctantVisible(child, childPlaneMask))
+        if (!IsOctantVisible(threadIndex, child, childPlaneMask))
             continue;
 
         // Leaf octants are not worth a culling task of their own
@@ -497,7 +534,11 @@ void View::ProcessDrawables(uint32_t threadIndex, const DrawableBatch& batch)
                 continue;
             // Finally test occlusion
             if (occlusionActive && !occlusionBuffer->IsVisible(drawableBounds))
+            {
+                if (collectOccluded)
+                    occludedBounds[threadIndex].push_back(&drawableBounds);
                 continue;
+            }
 
             drawable->PrepareRender(threadIndex, result, camera);
         }
@@ -524,6 +565,9 @@ void View::FinalizeLights()
                 lights.push_back(light);
         }
     }
+
+    // Remember the cascade splits for calculating next frame's cascade clip bounds
+    lastDirLightSplits = dirLight ? dirLight->ShadowCascadeSplits() : Vector2::ZERO;
 
     // Sort localized lights by increasing distance
     std::sort(lights.begin(), lights.end(), [](Light* lhs, Light* rhs) { return lhs->Distance() < rhs->Distance(); });
@@ -572,12 +616,15 @@ void View::FinalizeBatches()
     uint32_t alphaInstanceWritePos = 0;
 
     // Combine bounds and alpha instance size from all per-thread results
-    lastCombinedBounds.Undefine();
+    lastReceiverBounds[0].Undefine();
+    lastReceiverBounds[1].Undefine();
+    lastReceiverBoundsValid = receiverBoundsValid;
     for (size_t i = 0; i < batchResults.size(); ++i)
     {
         MainBatchResult& result = batchResults[i];
         alphaInstanceMatrices += result.alphaInstanceDataSize;
-        lastCombinedBounds.Merge(result.combinedBounds);
+        lastReceiverBounds[0].Merge(result.receiverBounds[0]);
+        lastReceiverBounds[1].Merge(result.receiverBounds[1]);
     }
 
     // Convert shadow map batch groups to instanced batches. Only needed for views that actually render
@@ -1043,6 +1090,9 @@ void View::RenderBatches(const std::vector<Batch>& batches, uint32_t& batchCount
         uint32_t drawCount = billboard ? it->drawCount : geometry->drawCount;
 
         VertexBuffer* vb = geometry->vertexBuffer;
+        if (!vb)
+            continue; // CPU-only geometry, cannot render
+
         vb->Bind(program->Attributes());
 
         IndexBuffer* ib = geometry->indexBuffer;

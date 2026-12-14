@@ -30,7 +30,7 @@ public:
     uint32_t UpdateMode() const { return updateMode; }
 
     void SetScene(Scene* scene, uint32_t id, uint32_t oldId = 0) override;
-    /// Initialization after being created or when being loaded. When loading, note that attributes are not set yet.
+    /// Initialization after being created or when being loaded. When loading, note that attributes are not set yet, but drawable and physical components in the same node have already been fully loaded.
     virtual void Init();
     /// Main thread update in node id (parent->child) sequential order.
     virtual void Update(float deltaTime); 

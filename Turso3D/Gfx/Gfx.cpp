@@ -119,7 +119,7 @@ static void SetExclusiveFullScreenMode(const IntVector2& size)
         SDL_SetWindowFullscreenMode(window, NULL);
 }
 
-bool Init(const char* windowTitle, const IntVector2& windowSize, FullScreenMode mode)
+bool Init(const char* windowTitle, const IntVector2& windowSize, FullScreenMode mode, bool resizable)
 {
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
 
@@ -162,6 +162,8 @@ bool Init(const char* windowTitle, const IntVector2& windowSize, FullScreenMode 
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (mode == FULLSCREEN || mode == BORDERLESS_FULLSCREEN)
         flags |= SDL_WINDOW_FULLSCREEN;
+    if (resizable)
+        flags |= SDL_WINDOW_RESIZABLE;
 
     window = SDL_CreateWindow(windowTitle, initialSize.x, initialSize.y, flags);
     if (!window)
@@ -309,13 +311,15 @@ void SetFullScreen(FullScreenMode mode)
     SDL_SyncWindow(window);
 }
 
+void SetResizable(bool enable)
+{
+    SDL_SetWindowResizable(window, enable);
+}
+
 void SetVSync(bool enable)
 {
-    if (IsInitialized())
-    {
-        SDL_GL_SetSwapInterval(enable ? 1 : 0);
-        vsync = enable;
-    }
+    SDL_GL_SetSwapInterval(enable ? 1 : 0);
+    vsync = enable;
 }
 
 void Present()
@@ -759,6 +763,11 @@ FullScreenMode FullScreen()
         return SDL_GetWindowFullscreenMode(window) ? FULLSCREEN : BORDERLESS_FULLSCREEN;
     else
         return WINDOWED;
+}
+
+bool IsResizable()
+{
+    return SDL_GetWindowFlags(window) & SDL_WINDOW_RESIZABLE;
 }
 
 bool VSync()

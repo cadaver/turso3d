@@ -30,7 +30,7 @@ enum FullScreenMode
 namespace Gfx
 {
     /// Open application window and initialize the OpenGL context. Check success before proceeding with running the application or creating GPU objects. On success Input and UI subsystems will be initialized.
-    bool Init(const char* windowTitle, const IntVector2& windowSize = IntVector2::ZERO, FullScreenMode mode = WINDOWED);
+    bool Init(const char* windowTitle, const IntVector2& windowSize = IntVector2::ZERO, FullScreenMode mode = WINDOWED, bool resizable = false);
     /// Uninitialize OpenGL context and close the application window.
     void Uninit();
 
@@ -40,6 +40,7 @@ namespace Gfx
     void Resize(const IntVector2& size);
     /// Set full screen mode, keeping the current size.
     void SetFullScreen(FullScreenMode mode);
+    void SetResizable(bool enable);
     void SetVSync(bool enable);
     /// Swap buffers to present the frame, wait for remaining worker thread tasks to complete, and increment the frame number. Also flushes queued GPU data and threaded log messages.
     void Present();
@@ -116,6 +117,7 @@ namespace Gfx
     inline int FrameBufferHeight() { return FrameBufferSize().y; }
     const IntRect& Viewport();
     FullScreenMode FullScreen();
+    bool IsResizable();
     bool VSync();
     SDL_Window* Window();
     /// Return current frame number, incremented on Present(). Never 0, so that 0 can be used to mean "never".

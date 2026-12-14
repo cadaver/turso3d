@@ -68,6 +68,19 @@ public:
     /// Get value to untyped memory, which must be able to hold a value of the attribute's type.
     void ToValue(Serializable* instance, void* dest);
 
+    /// Set the sensible value range for editing numeric attributes. Not enforced when setting values.
+    Attribute* SetRange(float min, float max) { minValue = min; maxValue = max; return this; }
+    /// Set description to show in an editor. The string is not copied, and is intended to be a literal.
+    Attribute* SetDescription(const char* desc) { description = desc; return this; }
+    /// Set whether to hide from an editor, for example when the attribute is internal runtime state. Does not affect serialization.
+    Attribute* SetHidden(bool enable) { hidden = enable; return this; }
+
+    bool HasRange() const { return maxValue > minValue; }
+    float MinValue() const { return minValue; }
+    float MaxValue() const { return maxValue; }
+    /// Return the optional description, or null.
+    const char* Description() const { return description; }
+    bool IsHidden() const { return hidden; }
     const std::string& Name() const { return name; }
     /// Return the optional null-terminated list of enum value names, or null.
     const char** EnumNames() const { return enumNames; }
@@ -93,6 +106,10 @@ protected:
     std::string name;
     AutoPtr<AttributeAccessor> accessor;
     const char** enumNames;
+    const char* description;
+    float minValue;
+    float maxValue;
+    bool hidden;
 
 private:
     Attribute(const Attribute& rhs);

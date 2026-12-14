@@ -19,6 +19,7 @@ class Drawable;
 class ShaderProgram;
 class Texture;
 struct Frustum;
+struct Geometry;
 struct Matrix3x4;
 struct OccluderBatch;
 struct RasterizeOcclusionBandTask;
@@ -73,7 +74,9 @@ public:
 
     /// Test a world space bounding box against the depth pyramid. Return true if possibly visible.
     bool IsVisible(const BoundingBox& worldBox) const;
-    /// Render the finest level into a viewport of the current framebuffer, for debugging.
+    /// Render occluders and rejected bounds as debug geometry.
+    void RenderOccluderDebug(DebugRenderer* debug, const std::vector<const BoundingBox*>& occludedBounds);
+    /// Render the finest depth level into a viewport of the current framebuffer for debugging.
     void RenderDebug(const IntRect& viewport, float nearClip, float farClip, bool orthographic);
 
     int Width() const { return width; }

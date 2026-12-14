@@ -3,6 +3,8 @@
 #include "Args.h"
 #include "StringUtils.h"
 
+#include <algorithm>
+
 static std::vector<std::string> args;
 
 namespace Args
@@ -72,6 +74,11 @@ const std::vector<std::string>& Parse(int argc, char** argv)
 const std::vector<std::string>& LastParsed()
 {
     return args;
+}
+
+bool Contains(const std::vector<std::string>& args_, const std::string& arg)
+{
+    return std::find(args_.begin(), args_.end(), arg) != args_.end();
 }
 
 }

@@ -13,6 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Define CMake options
 include (CMakeDependentOption)
 option (TURSO3D_TRACY "Enable Tracy profiler" FALSE)
+cmake_dependent_option (TURSO3D_EDITOR "Build the scene editor library and the example editors" TRUE "NOT EMSCRIPTEN" FALSE)
+option (TURSO3D_GLTF "Enable GLTF format asset loading" TRUE)
 
 # Set default configuration to Release for single-configuration generators
 if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
@@ -61,4 +63,7 @@ set_output_directories (${PROJECT_SOURCE_DIR}/Bin RUNTIME PDB)
 
 add_subdirectory (ThirdParty)
 add_subdirectory (Turso3D)
+if (TURSO3D_EDITOR)
+    add_subdirectory (Turso3DEditor)
+endif ()
 add_subdirectory (Examples)

@@ -83,7 +83,7 @@ protected:
     void FindNewTarget();
 
     /// Target serialization.
-    void SetTargetAttr(uint32_t newTargetId) { pendingTargetId = newTargetId; }
+    void SetTargetAttr(uint32_t newTargetId);
     uint32_t TargetAttr() const;
     /// Death timer serialization.
     void SetDeathTimerAttr(float newDeathTimer);

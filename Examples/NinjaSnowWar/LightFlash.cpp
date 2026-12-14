@@ -19,12 +19,16 @@ void LightFlash::Init()
 {
     Actor::Init();
     
-    light = node->CreateComponent<Light>();
-    light->SetLightType(LIGHT_POINT);
-    light->SetRange(5.0);
-    light->SetColor(Color(2.0f, 2.0f, 2.0f));
-    light->SetCastShadows(true);
-    light->SetShadowMapSize(256);
+    // When loading, the light already exists with its saved settings
+    light = node->GetComponent<Light>();
+    if (!light)
+    {
+        light = node->CreateComponent<Light>();
+        light->SetLightType(LIGHT_POINT);
+        light->SetRange(5.0);
+        light->SetColor(Color(2.0f, 2.0f, 2.0f));
+        light->SetCastShadows(true);
+    }
 }
 
 void LightFlash::Update(float deltaTime)
