@@ -399,12 +399,9 @@ void View::PrepareOcclusion()
     if (!occlusionBuffer || !occlusionBuffer->TriangleBudget())
         return;
 
-    const std::set<Drawable*>& occluders = scene->GetOctree()->Occluders();
-    if (occluders.empty())
-        return;
-
     occlusionBuffer->SetView(camera);
 
+    const std::set<Drawable*>& occluders = scene->GetOctree()->Occluders();
     uint32_t triangles = stats.occluderTriangles = occlusionBuffer->SelectOccluders(occluders, camera, frustum, viewMask, M_MAX_UINT);
     if (!triangles)
         return;
