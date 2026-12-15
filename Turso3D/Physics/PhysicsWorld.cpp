@@ -29,8 +29,16 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
+#include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/EmptyShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #ifdef JPH_DEBUG_RENDERER
 #include <Jolt/Renderer/DebugRendererSimple.h>
@@ -82,7 +90,30 @@ struct JoltInitializer
         JPH::Trace = JoltTrace;
         JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = JoltAssertFailed;)
             JPH::Factory::sInstance = new JPH::Factory();
-        JPH::RegisterTypes();
+
+        // Register only the shape types the engine uses, instead of JPH::RegisterTypes() which references all
+        // Jolt shapes, constraints, vehicles, ragdolls etc. and prevents the linker from removing them.
+        // If more shape types are used in the future, they must be registered here to get collision functions.
+        if (!JPH::VerifyJoltVersionID())
+        {
+            JPH::Trace("Jolt version or define mismatch between library and client code");
+            std::abort();
+        }
+        JPH::CollisionDispatch::sInit();
+        JPH::ConvexShape::sRegister();
+        JPH::SphereShape::sRegister();
+        JPH::BoxShape::sRegister();
+        JPH::CapsuleShape::sRegister();
+        JPH::CylinderShape::sRegister();
+        JPH::MeshShape::sRegister();
+        JPH::ConvexHullShape::sRegister();
+        // Register decorated shapes last, as in JPH::RegisterTypes()
+        JPH::RotatedTranslatedShape::sRegister();
+        JPH::ScaledShape::sRegister();
+        JPH::EmptyShape::sRegister();
+
+        if (!JPH::PhysicsMaterial::sDefault)
+            JPH::PhysicsMaterial::sDefault = new JPH::PhysicsMaterialSimple("Default", JPH::Color::sGrey);
     }
 
     ~JoltInitializer()

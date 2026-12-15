@@ -44,6 +44,9 @@ target_include_directories (${TARGET_NAME} PUBLIC .)
 
 if (NOT EMSCRIPTEN)
     target_link_libraries (${TARGET_NAME} PUBLIC GLEW)
+else ()
+    # The default 64KB stack is too small for Jolt, as physics jobs run nested on the main thread without worker threads
+    target_link_options (${TARGET_NAME} PUBLIC -sSTACK_SIZE=1048576)
 endif ()
 if (TURSO3D_GLTF)
     target_link_libraries (${TARGET_NAME} PUBLIC Cgltf)

@@ -55,7 +55,6 @@ void Init(uint32_t numThreads)
 void Queue(Task* task)
 {
     assert(task);
-    assert(task->numDependencies.load() == 0);
 
     if (threads.size())
     {
@@ -86,7 +85,6 @@ void Queue(size_t count, Task** tasks_)
             for (size_t i = 0; i < count; ++i)
             {
                 assert(tasks_[i]);
-                assert(tasks_[i]->numDependencies.load() == 0);
                 tasks.push_back(tasks_[i]);
             }
         }
@@ -105,22 +103,9 @@ void Queue(size_t count, Task** tasks_)
         for (size_t i = 0; i < count; ++i)
         {
             assert(tasks_[i]);
-            assert(tasks_[i]->numDependencies.load() == 0);
             RunTask(tasks_[i], 0);
         }
     }
-}
-
-void AddDependency(Task* task, Task* dependency)
-{
-    assert(task);
-    assert(dependency);
-
-    // If this is the first dependency added, increment the global pending task counter so we know to wait for the dependent task in Complete().
-    if (task->numDependencies.fetch_add(1) == 0)
-        numPendingTasks.fetch_add(1);
-
-    dependency->dependentTasks.push_back(task);
 }
 
 void Complete()
@@ -217,36 +202,7 @@ void RunTask(Task* task, uint32_t threadIndex_)
 {
     task->Run(threadIndex_);
 
-    if (task->dependentTasks.size())
-    {
-        // Queue dependent tasks now if no more dependencies left
-        for (auto it = task->dependentTasks.begin(); it != task->dependentTasks.end(); ++it)
-        {
-            Task* dependentTask = *it;
-
-            if (dependentTask->numDependencies.fetch_sub(1) == 1)
-            {
-                if (threads.size())
-                {
-                    {
-                        std::lock_guard<std::mutex> lock(queueMutex);
-                        tasks.push_back(dependentTask);
-                    }
-
-                    queueSignal.notify_one();
-                }
-                else
-                {
-                    // If no threads, execute directly
-                    RunTask(dependentTask, 0);
-                }
-            }
-        }
-
-        task->dependentTasks.clear();
-    }
-
-    // Decrement pending task counter last, so that WorkQueue::Complete() will also wait for the potentially added dependent tasks
+    // Decrement pending task counter last, so that WorkQueue::Complete() will also wait for the potentially added tasks
     numPendingTasks.fetch_sub(1);
 }
 
