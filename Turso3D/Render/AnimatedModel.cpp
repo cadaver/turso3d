@@ -477,8 +477,8 @@ void AnimatedModel::CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent,
         rootBone = boneNode;
 
     // Store reset data for all bone nodes
-    // Except if due to a suspicious hierarchy we get back to the AnimatedModel node, it should never be reset
-    if (boneNode != GetNode())
+    // Except if due to a suspicious hierarchy we get back to the AnimatedModel node, or have a bone node without name, it should never be reset
+    if (boneNode != GetNode() && boneNode->Name().length())
     {
         BoneResetData resetData;
         resetData.node = boneNode;
