@@ -13,8 +13,9 @@ out vec3 vNormal;
 #ifdef NORMALMAP
 out vec3 vTangent;
 out vec3 vBinormal;
-#endif
+#else
 out vec3 vViewNormal;
+#endif
 out vec2 vTexCoord;
 out vec2 vScreenPos;
 
@@ -27,8 +28,9 @@ in vec3 vNormal;
 #ifdef NORMALMAP
 in vec3 vTangent;
 in vec3 vBinormal;
-#endif
+#else
 in vec3 vViewNormal;
+#endif
 in vec2 vTexCoord;
 in vec2 vScreenPos;
 out vec4 fragColor[2];
@@ -157,8 +159,9 @@ void vert()
     #ifdef NORMALMAP
     vTangent = GetWorldTangent();
     vBinormal = cross(vTangent, vNormal) * tangent.w;
-    #endif
+    #else
     vViewNormal = (vec4(vNormal, 0.0) * viewMatrix) * 0.5 + 0.5;
+    #endif
     vTexCoord = texCoord;
     gl_Position = vec4(vWorldPos.xyz, 1.0) * viewProjMatrix;
     vWorldPos.w = CalculateDepth(gl_Position);
@@ -221,5 +224,9 @@ void frag()
     color += emissive;
 
     fragColor[0] = vec4(mix(fogColor, ToGamma(color), GetFogFactor(vWorldPos.w)), baseColor.a);
+    #ifndef NORMALMAP
     fragColor[1] = vec4(vViewNormal, 1.0);
+    #else
+    fragColor[1] = vec4((vec4(normal, 0.0) * viewMatrix) * 0.5 + 0.5, 1.0);
+    #endif
 }

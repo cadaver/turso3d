@@ -8,7 +8,6 @@ out vec4 vWorldPos;
 out vec3 vNormal;
 out vec3 vTangent;
 out vec3 vBinormal;
-out vec3 vViewNormal;
 out vec2 vTexCoord;
 out vec2 vScreenPos;
 
@@ -20,7 +19,6 @@ in vec4 vWorldPos;
 in vec3 vNormal;
 in vec3 vTangent;
 in vec3 vBinormal;
-in vec3 vViewNormal;
 in vec2 vTexCoord;
 in vec2 vScreenPos;
 out vec4 fragColor[2];
@@ -50,7 +48,6 @@ void vert()
     vNormal = GetWorldNormal();
     vTangent = GetWorldTangent();
     vBinormal = cross(vTangent, vNormal) * tangent.w;
-    vViewNormal = (vec4(vNormal, 0.0) * viewMatrix) * 0.5 + 0.5;
     vTexCoord = texCoord;
     gl_Position = vec4(vWorldPos.xyz, 1.0) * viewProjMatrix;
     vWorldPos.w = CalculateDepth(gl_Position);
@@ -70,5 +67,5 @@ void frag()
     vec3 finalColor = texColor.rgb * diffuseLight + specularLight;
 
     fragColor[0] = vec4(mix(fogColor, finalColor, GetFogFactor(vWorldPos.w)), matDiffColor.a * texColor.a);
-    fragColor[1] = vec4(vViewNormal, 1.0);
+    fragColor[1] = vec4((vec4(normal, 0.0) * viewMatrix) * 0.5 + 0.5, 1.0);
 }
