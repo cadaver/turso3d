@@ -585,8 +585,10 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiver
 
 void Light::FinalizeShadowViews()
 {
-    IntRect oldShadowRect = shadowRect;
+    if (!shadowViews.size())
+        return;
 
+    IntRect oldShadowRect = shadowRect;
     AllocateShadowRect();
 
     // Check if render can be optimized away: shadow rect allocation stayed same, shadow matrix stayed same, and neither the light or shadowcasters updated themselves
@@ -773,53 +775,41 @@ void Light::AllocateShadowRect()
     if (!shadowMap)
         return;
 
-    uint32_t index = ShadowTextureIndex();
     int size = ShadowMapSize();
-    IntVector2 request(size, size);
 
-    switch (lightType)
+    // Directional light does not need to allocate, just use the whole texture
+    if (lightType == LIGHT_DIRECTIONAL)
     {
-    case LIGHT_DIRECTIONAL:
-        request.x *= 2;
-        break;
-    case LIGHT_POINT:
+        shadowRect = IntRect(0, 0, size * 2, size);
+        return;
+    }
+
+    IntVector2 request(size, size);
+    // Point light: reserve the 6 views in a 3x2 grid
+    if (lightType == LIGHT_POINT)
+    {
         request.x *= 3;
         request.y *= 2;
-        break;
     }
-
-    AreaAllocator& allocator = shadowMap->allocators[index];
 
     // If light already has its preferred shadow rect from the previous frame, try to reallocate it for shadow map caching
-    IntRect oldRect = shadowRect;
-    if (request.x == oldRect.Width() && request.y == oldRect.Height())
+    IntRect oldShadowRect = shadowRect;
+    if (request.x == oldShadowRect.Width() && request.y == oldShadowRect.Height())
     {
-        if (allocator.AllocateSpecific(oldRect))
+        if (shadowMap->Reallocate(oldShadowRect))
             return;
     }
 
-    int retries = 3;
-
-    while (retries--)
+    // Else try to allocate new. Render unshadowed if retried allocations fail
+    if (!shadowMap->Allocate(shadowRect, request))
     {
-        int x, y;
-        if (allocator.Allocate(request.x, request.y, x, y))
-        {
-            shadowRect = IntRect(x, y, x + request.x, y + request.y);
-            return;
-        }
-
-        request.x /= 2;
-        request.y /= 2;
+        // Shadow batches still need to be processed due to e.g. skin matrices possibly being setup there and nowhere else
+        shadowMap = nullptr;
+        shadowTexture = nullptr;
+        shadowRect = IntRect::ZERO;
+        for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
+             it->lastRenderFrame = 0;
     }
-
-    // If allocation failed, render unshadowed. But shadow batches still need to be processed due to e.g. skin matrices possibly being setup there and nowhere else
-    // Also reset shadow views to "never rendered"
-    shadowMap = nullptr;
-    shadowTexture = nullptr;
-    shadowRect = IntRect::ZERO;
-    for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
-         it->lastRenderFrame = 0;
 }
 
 void Light::SetLightTypeAttr(int type)

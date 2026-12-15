@@ -31,11 +31,31 @@ void ShadowMap::Init(int cascadeSize, int atlasSize, TextureFormat format)
 
 void ShadowMap::Reset()
 {
-    for (uint32_t i = 0; i < 2; ++i)
+    allocator.Reset(textures[SM_ATLAS]->Width(), textures[SM_ATLAS]->Height(), 0, 0, false);
+}
+
+bool ShadowMap::Reallocate(const IntRect& shadowRect)
+{
+    return allocator.AllocateSpecific(shadowRect);
+}
+
+bool ShadowMap::Allocate(IntRect& shadowRect, IntVector2 size)
+{
+    int retries = 3;
+
+    while (retries--)
     {
-        if (textures[i])
-            allocators[i].Reset(textures[i]->Width(), textures[i]->Height(), 0, 0, false);
+        if (allocator.Allocate(size.x, size.y, shadowRect.left, shadowRect.top))
+        {
+            shadowRect.right = shadowRect.left + size.x;
+            shadowRect.bottom = shadowRect.top + size.y;
+            return true;
+        }
+
+        size /= 2;
     }
+
+    return false;
 }
 
 void ShadowMap::RenderDebug(const IntRect& viewport)
