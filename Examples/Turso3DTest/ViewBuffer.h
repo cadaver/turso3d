@@ -30,6 +30,7 @@ private:
     FrameBuffer viewFbo;
     FrameBuffer viewMRTFbo;
     FrameBuffer ssaoFbo;
+    FrameBuffer colorOnlyFbo;
     FrameBuffer msaaResolveSrcFbo;
     FrameBuffer msaaResolveDestFbo;
 

@@ -15,7 +15,7 @@
 ViewBuffer::ViewBuffer() :
     ssao(false),
     multisample(1),
-    ssaoParameters(Vector4(0.15f, 1.0f, 0.2f, 0.15f))
+    ssaoParameters(Vector4(0.15f, 1.0f, 0.175f, 0.15f))
 {
     // Rendering result framebuffers and textures
     colorBuffer = Texture::Allocate();
@@ -82,6 +82,8 @@ void ViewBuffer::UpdateBuffers(bool ssao_, uint8_t multisample_)
         normalBuffer->Define(TEX_2D, IntVector2(width, height), FMT_RGBA8, multisample);
         normalBuffer->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
         viewFbo.Define(colorBuffer, depthStencilBuffer);
+        // Color-only framebuffer for applying SSAO, as the SSAO blur samples the depth buffer
+        colorOnlyFbo.Define(colorBuffer, nullptr);
 
         std::vector<Texture*> mrt;
         mrt.push_back(colorBuffer.Get());
@@ -111,8 +113,9 @@ void ViewBuffer::UpdateBuffers(bool ssao_, uint8_t multisample_)
     // Similarly recreate SSAO texture if needed
     if (ssao && (ssaoTexture->Width() != colorBuffer->Width() / 2 || ssaoTexture->Height() != colorBuffer->Height() / 2))
     {
-        ssaoTexture->Define(TEX_2D, IntVector2(colorBuffer->Width() / 2, colorBuffer->Height() / 2), FMT_R32F, 1, 1);
-        ssaoTexture->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
+        // Red channel stores occlusion, green channel the linear depth it was calculated for (used in bilateral blur)
+        ssaoTexture->Define(TEX_2D, IntVector2(colorBuffer->Width() / 2, colorBuffer->Height() / 2), FMT_RG32F, 1, 1);
+        ssaoTexture->DefineSampler(FILTER_POINT, ADDRESS_CLAMP);
         ssaoFbo.Define(ssaoTexture, nullptr);
     }
 }
@@ -162,14 +165,16 @@ void ViewBuffer::Render(View* view)
         Gfx::SetTexture(1, nullptr);
         Gfx::SetTexture(2, nullptr);
 
-        Gfx::SetFrameBuffer(&viewFbo);
+        Gfx::SetFrameBuffer(&colorOnlyFbo);
         Gfx::SetViewport(fullRect);
         Gfx::SetProgram(ssaoBlurProgram);
-        Gfx::SetUniform(ssaoBlurProgram, "blurInvSize", Vector2(1.0f / ssaoTexture->Width(), 1.0f / ssaoTexture->Height()));
+        Gfx::SetUniform(ssaoBlurProgram, "depthReconstruct", Vector2(farClip / (farClip - nearClip), -nearClip / (farClip - nearClip)));
         Gfx::SetTexture(0, ssaoTexture);
+        Gfx::SetTexture(1, multisample > 1 ? depthResolveBuffer : depthStencilBuffer);
         Gfx::SetRenderState(BLEND_MULTIPLY, CULL_NONE, CMP_ALWAYS, true, false);
         Gfx::DrawQuad();
         Gfx::SetTexture(0, nullptr);
+        Gfx::SetTexture(1, nullptr);
     }
 
     // Render alpha geometry. Now only the color rendertarget is needed
