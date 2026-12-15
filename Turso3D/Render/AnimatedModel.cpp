@@ -477,12 +477,16 @@ void AnimatedModel::CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent,
         rootBone = boneNode;
 
     // Store reset data for all bone nodes
-    BoneResetData resetData;
-    resetData.node = boneNode;
-    resetData.position = boneDesc.position;
-    resetData.rotation = boneDesc.rotation;
-    resetData.scale = boneDesc.scale;
-    boneResetData.push_back(resetData);
+    // Except if due to a suspicious hierarchy we get back to the AnimatedModel node, it should never be reset
+    if (boneNode != GetNode())
+    {
+        BoneResetData resetData;
+        resetData.node = boneNode;
+        resetData.position = boneDesc.position;
+        resetData.rotation = boneDesc.rotation;
+        resetData.scale = boneDesc.scale;
+        boneResetData.push_back(resetData);
+    }
 
     for (auto it = boneDesc.children.begin(); it != boneDesc.children.end(); ++it)
         CreateBonesRecursive(*it, boneNode, skinIndices);

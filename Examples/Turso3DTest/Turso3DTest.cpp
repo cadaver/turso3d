@@ -102,7 +102,7 @@ public:
         // On load the model will already have animationstates
         if (!model->NumAnimationStates())
         {
-            AnimationState* state = model->AddAnimationState(Cache::Load<Animation>("LowPolyFemale.glb#Walk"));
+            AnimationState* state = model->AddAnimationState(Cache::Load<Animation>("Agent.glb#Walk"));
             if (state)
             {
                 state->SetWeight(1.0f);
@@ -701,7 +701,7 @@ private:
 
             for (int i = 0; i < 500; ++i)
             {
-                GLTFFile* gltf = Cache::Load<GLTFFile>("LowPolyFemale.glb");
+                GLTFFile* gltf = Cache::Load<GLTFFile>("Agent.glb");
                 const NodeDesc* root = gltf->FirstRootNode();
                 if (root)
                 {
