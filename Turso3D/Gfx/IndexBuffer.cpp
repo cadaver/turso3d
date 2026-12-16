@@ -92,8 +92,6 @@ bool IndexBuffer::SetData(size_t firstIndex, size_t numIndices_, const void* dat
 
     if (buffer)
     {
-        assert(IsMainThread());
-
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
         boundIndexBuffer = this;
         boundIndexSize = indexSize;

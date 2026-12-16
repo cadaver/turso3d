@@ -4,6 +4,7 @@
 #include "GLHeaders.h"
 #include "RenderBuffer.h"
 #include "Texture.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
@@ -28,6 +29,7 @@ bool RenderBuffer::Define(const IntVector2& size_, TextureFormat format_, int mu
     ZoneScoped;
 
     assert(Gfx::IsInitialized());
+    assert(IsMainThread());
 
     FreeGPU();
 
@@ -89,6 +91,8 @@ void RenderBuffer::FreeGPU()
 {
     if (buffer)
     {
+        assert(IsMainThread());
+
         glDeleteRenderbuffers(1, &buffer);
         buffer = 0;
     }

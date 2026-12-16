@@ -94,6 +94,7 @@ ShadowView::~ShadowView()
 Light::Light() :
     lightType(DEFAULT_LIGHTTYPE),
     color(DEFAULT_COLOR),
+    brightness(1.0f),
     distance(0.0f),
     range(DEFAULT_RANGE),
     fov(DEFAULT_SPOT_FOV),
@@ -120,6 +121,7 @@ void Light::Register()
     CopyBaseAttributes<Light, Drawable>();
     RegisterAttribute("lightType", &Light::LightTypeAttr, &Light::SetLightTypeAttr, (int)DEFAULT_LIGHTTYPE, lightTypeNames);
     RegisterRefAttribute("color", &Light::GetColor, &Light::SetColor, DEFAULT_COLOR);
+    RegisterAttribute("brightness", &Light::Brightness, &Light::SetBrightness, 1.0f);
     RegisterAttribute("range", &Light::Range, &Light::SetRange, DEFAULT_RANGE);
     RegisterAttribute("fov", &Light::Fov, &Light::SetFov, DEFAULT_SPOT_FOV)->SetRange(0.0f, 180.0f);
     RegisterAttribute("fadeStart", &Light::FadeStart, &Light::SetFadeStart, DEFAULT_FADE_START)->SetRange(0.0f, 1.0f);
@@ -148,6 +150,11 @@ void Light::SetLightType(LightType type)
 void Light::SetColor(const Color& color_)
 {
     color = color_;
+}
+
+void Light::SetBrightness(float brightness_)
+{
+    brightness = Max(brightness_, 0.0f);
 }
 
 void Light::SetRange(float range_)
@@ -233,14 +240,14 @@ void Light::SetSlopeScaleBias(float bias)
 
 Color Light::EffectiveColor() const
 {
-    if (maxDistance > 0.0f)
+    if (lightType != LIGHT_DIRECTIONAL && maxDistance > 0.0f)
     {
         float scaledDistance = distance / maxDistance;
         if (scaledDistance >= fadeStart)
-            return color.Lerp(Color::BLACK, (scaledDistance - fadeStart) / (1.0f - fadeStart));
+            return (color * brightness).Lerp(Color::BLACK, (scaledDistance - fadeStart) / (1.0f - fadeStart));
     }
 
-    return color;
+    return color * brightness;
 }
 
 float Light::ShadowStrength() const

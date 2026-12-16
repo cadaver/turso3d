@@ -552,6 +552,9 @@ void View::FinalizeLights()
         for (auto it = result.lights.begin(); it != result.lights.end(); ++it)
         {
             Light* light = *it;
+            if (light->Brightness() < M_EPSILON)
+                continue;
+
             if (light->GetLightType() == LIGHT_DIRECTIONAL)
             {
                 if (!dirLight || light->GetColor().Average() > dirLight->GetColor().Average())
@@ -837,7 +840,7 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
     {
         // Lighting is calculated in view space
         perViewData.dirLightDirection = Vector4(perViewData.viewMatrix * Vector4(-dirLight->WorldDirection(), 0.0f), 0.0f);
-        perViewData.dirLightColor = dirLight->GetColor();
+        perViewData.dirLightColor = dirLight->EffectiveColor();
 
         if (dirLight->ShadowViews().size())
         {

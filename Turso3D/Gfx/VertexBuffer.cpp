@@ -131,8 +131,6 @@ bool VertexBuffer::SetData(size_t firstVertex, size_t numVertices_, const void* 
 
     if (buffer)
     {
-        assert(IsMainThread());
-
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
         boundVertexBuffer = this;
 

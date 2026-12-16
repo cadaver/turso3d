@@ -72,8 +72,10 @@ public:
     static void Register();
 
     void SetLightType(LightType type);
-    /// Set color. Values above 1 can be used for higher intensity.
+    /// Set color.
     void SetColor(const Color& color);
+    /// Set brightness multiplier. Zero makes the light early-out in view processing without calling PrepareRender().
+    void SetBrightness(float brightness);
     /// Set range for point and spot lights.
     void SetRange(float range);
     /// Set spot light field of view in degrees.
@@ -105,7 +107,8 @@ public:
 
     LightType GetLightType() const { return lightType; }
     const Color& GetColor() const { return color; }
-    /// Return color faded according to distance from camera. Only correct after PrepareRender().
+    float Brightness() const { return brightness; }
+    /// Return color multiplied by brightness and faded according to distance from camera. Only correct after PrepareRender().
     Color EffectiveColor() const;
     /// Only correct after PrepareRender() and when is in view.
     float Distance() const { return distance; }
@@ -169,6 +172,7 @@ private:
 
     LightType lightType;
     Color color;
+    float brightness;
     float distance;
     float range;
     float fov;
