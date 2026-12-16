@@ -10,6 +10,13 @@ class ShaderProgram;
 class Texture;
 class View;
 
+enum ViewBufferSSAOMode
+{
+    SSAO_PERSPECTIVE = 0,
+    SSAO_ORTHOGRAPHIC,
+    SSAO_MAX_PROGRAMS
+};
+
 /// Helper class for rendering to a window-sized framebuffer with optional multisampling and SSAO, and blitting the final result to the backbuffer.
 class ViewBuffer
 {
@@ -42,8 +49,8 @@ private:
     AutoPtr<Texture> depthResolveBuffer;
     AutoPtr<Texture> ssaoTexture;
 
-    RefPtr<ShaderProgram> ssaoProgram;
-    RefPtr<ShaderProgram> ssaoBlurProgram;
+    RefPtr<ShaderProgram> ssaoPrograms[SSAO_MAX_PROGRAMS];
+    RefPtr<ShaderProgram> ssaoBlurPrograms[SSAO_MAX_PROGRAMS];
 
     bool ssao;
     uint8_t multisample;

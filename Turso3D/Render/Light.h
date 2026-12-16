@@ -153,8 +153,8 @@ public:
     void SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiverBounds);
     /// Allocate the shadow map rect, finalize shadow matrices and check whether shadow views need to be re-rendered. Called by View.
     void FinalizeShadowViews();
-    /// Fill uniform data for lighting shaders.
-    void FillData(LightData& data) const;
+    /// Fill uniform data for lighting shaders. Position, direction and shadow matrix are transformed to view space, in which lighting is calculated.
+    void FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const;
 
 private:
     /// Return the size of one shadow view in the allocated shadow rect, which may be smaller than requested if the atlas was full.

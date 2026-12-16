@@ -1,10 +1,10 @@
 layout(std140) uniform PerViewData0
 {
     uniform mat3x4 viewMatrix;
-    uniform mat4x4 projectionMatrix;
     uniform mat4x4 viewProjMatrix;
     uniform mat3x4 cameraWorldMatrix;
     uniform vec4 depthParameters;
+    uniform vec4 clusterScreenParams;
     uniform vec4 ambientColor;
     uniform vec3 fogColor;
     uniform vec2 fogParameters;

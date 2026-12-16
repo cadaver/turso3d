@@ -12,16 +12,14 @@ uniform highp samplerCube faceSelectionTex11;
 uniform highp usampler3D clusterTex12;
 #endif
 
-vec3 GetCameraWorldPos()
+// Return the light cluster texel for the current fragment. X & Y are derived from the fragment's position in the viewport,
+// and X is multiplied by the max. number of lights per cluster, as the lights of a cluster are stored sequentially along X
+ivec3 CalculateClusterPos(float depth)
 {
-    return vec3(cameraWorldMatrix[0][3], cameraWorldMatrix[1][3], cameraWorldMatrix[2][3]);
-}
-
-ivec3 CalculateClusterPos(vec2 screenPos, float depth)
-{
+    ivec2 clusterXY = ivec2(gl_FragCoord.xy * clusterScreenParams.xy + clusterScreenParams.zw);
     return ivec3(
-        int(screenPos.x * 16.0) * 16,
-        int(screenPos.y * 8.0),
+        clusterXY.x * 16,
+        clusterXY.y,
         int(sqrt(depth) * 8.0)
     );
 }
@@ -68,28 +66,28 @@ bool IsInsideShadowRect(vec4 shadowPos, vec4 rect)
     return all(greaterThanEqual(shadowPos.xy, rect.xy)) && all(lessThanEqual(shadowPos.xy, rect.zw)) && shadowPos.z <= 1.0;
 }
 
-// Return the directional light shadow factor for a world position (w = depth)
-float GetDirLightShadow(vec4 worldPos)
+// Return the directional light shadow factor for a view space position (w = depth)
+float GetDirLightShadow(vec4 viewPos)
 {
     vec4 shadowFade = dirLightShadowFade;
     vec4 shadowParameters = dirLightShadowParameters;
 
-    if (shadowParameters.z < 1.0 && worldPos.w < shadowFade.x)
+    if (shadowParameters.z < 1.0 && viewPos.w < shadowFade.x)
     {
         // Select the cascade by whether the position is inside its valid UV rect, preferring the near cascade.
-        vec4 shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[0];
+        vec4 shadowPos = vec4(viewPos.xyz, 1.0) * dirLightShadowMatrices[0];
         bool inside = IsInsideShadowRect(shadowPos, dirLightShadowRects[0]);
         if (!inside)
-            shadowPos = vec4(worldPos.xyz, 1.0) * dirLightShadowMatrices[1];
+            shadowPos = vec4(viewPos.xyz, 1.0) * dirLightShadowMatrices[1];
 
-        float fade = shadowParameters.z + clamp((worldPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
+        float fade = shadowParameters.z + clamp((viewPos.w - shadowFade.y) * shadowFade.z, 0.0, 1.0);
         return clamp(fade + SampleShadowMap(dirShadowTex8, shadowPos, shadowParameters), 0.0, 1.0);
     }
 
     return 1.0;
 }
 
-void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+void CalculateDirLight(vec4 viewPos, vec3 normal, vec3 viewDir, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
 {
     vec3 lightDir = dirLightDirection;
     vec4 lightColor = dirLightColor;
@@ -98,19 +96,19 @@ void CalculateDirLight(vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSp
     if (NdotL <= 0.0)
         return;
 
-    NdotL *= GetDirLightShadow(worldPos);
+    NdotL *= GetDirLightShadow(viewPos);
 
     diffuseLight += NdotL * lightColor.rgb * matDiffColor.rgb;
 
     if (lightColor.a > 0.0)
     {
-        vec3 eyeVec = GetCameraWorldPos() - worldPos.xyz;
-        vec3 halfVec = normalize(normalize(eyeVec) + lightDir);
+        vec3 halfVec = normalize(viewDir + lightDir);
         float NdotH = dot(normal, halfVec);
         specularLight += NdotL * lightColor.a * matSpecColor.rgb * clamp(pow(NdotH, matSpecColor.a), 0.0, 1.0) * lightColor.rgb;
     }
 }
 
+// The point light shadow faces are aligned to world axes, so the light vector must be in world space
 vec4 GetPointShadowPos(uint index, vec3 lightVec)
 {
     vec4 pointParameters = lights[index].shadowMatrix[0];
@@ -128,12 +126,12 @@ vec4 GetPointShadowPos(uint index, vec3 lightVec)
 }
 
 // Return the attenuation of a point or spot light, including spot cone and shadow, and the direction to the light. Zero if the light does not reach or faces away
-float GetLightAttenuation(uint index, vec4 worldPos, vec3 normal, out vec3 lightDir)
+float GetLightAttenuation(uint index, vec4 viewPos, vec3 normal, out vec3 lightDir)
 {
     vec3 lightPosition = lights[index].position.xyz;
     vec4 lightAttenuation = lights[index].attenuation;
 
-    vec3 lightVec = lightPosition - worldPos.xyz;
+    vec3 lightVec = lightPosition - viewPos.xyz;
     vec3 scaledLightVec = lightVec * lightAttenuation.x;
     lightDir = normalize(lightVec);
     float atten = 1.0 - dot(scaledLightVec, scaledLightVec);
@@ -154,18 +152,21 @@ float GetLightAttenuation(uint index, vec4 worldPos, vec3 normal, out vec3 light
         atten *= spotAtten;
 
         if (shadowParameters.z < 1.0)
-            atten *= clamp(shadowParameters.z + SampleShadowMap(shadowTex9, vec4(worldPos.xyz, 1.0) * lights[index].shadowMatrix, shadowParameters), 0.0, 1.0);
+            atten *= clamp(shadowParameters.z + SampleShadowMap(shadowTex9, vec4(viewPos.xyz, 1.0) * lights[index].shadowMatrix, shadowParameters), 0.0, 1.0);
     }
     else if (shadowParameters.z < 1.0)
-        atten *= clamp(shadowParameters.z + SampleShadowMap(shadowTex9, GetPointShadowPos(index, lightVec), shadowParameters), 0.0, 1.0);
+    {
+        vec3 worldLightVec = vec4(lightVec, 0.0) * cameraWorldMatrix;
+        atten *= clamp(shadowParameters.z + SampleShadowMap(shadowTex9, GetPointShadowPos(index, worldLightVec), shadowParameters), 0.0, 1.0);
+    }
 
     return atten;
 }
 
-void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
+void CalculateLight(uint index, vec4 viewPos, vec3 normal, vec3 viewDir, vec4 matDiffColor, vec4 matSpecColor, inout vec3 diffuseLight, inout vec3 specularLight)
 {
     vec3 lightDir;
-    float atten = GetLightAttenuation(index, worldPos, normal, lightDir);
+    float atten = GetLightAttenuation(index, viewPos, normal, lightDir);
     if (atten <= 0.0)
         return;
 
@@ -176,27 +177,30 @@ void CalculateLight(uint index, vec4 worldPos, vec3 normal, vec4 matDiffColor, v
 
     if (lightColor.a > 0.0)
     {
-        vec3 eyeVec = GetCameraWorldPos() - worldPos.xyz;
-        vec3 halfVec = normalize(normalize(eyeVec) + lightDir);
+        vec3 halfVec = normalize(viewDir + lightDir);
         float NdotH = dot(normal, halfVec);
         specularLight += atten * NdotL * lightColor.a * matSpecColor.rgb * clamp(pow(NdotH, matSpecColor.a), 0.0, 1.0) * lightColor.rgb;
     }
 }
 
-void CalculateLighting(vec4 worldPos, vec3 normal, vec2 screenPos, vec4 matDiffColor, vec4 matSpecColor, out vec3 diffuseLight, out vec3 specularLight)
+// Calculate lighting for a view space position (w = depth) and normal
+void CalculateLighting(vec4 viewPos, vec3 normal, vec4 matDiffColor, vec4 matSpecColor, out vec3 diffuseLight, out vec3 specularLight)
 {
     diffuseLight = vec3(matDiffColor.rgb * ambientColor.rgb);
     specularLight = vec3(0.0, 0.0, 0.0);
 
-    CalculateDirLight(worldPos, normal, matDiffColor, matSpecColor, diffuseLight, specularLight);
+    // The camera is at the view space origin
+    vec3 viewDir = normalize(-viewPos.xyz);
 
-    ivec3 clusterPos = CalculateClusterPos(screenPos, worldPos.w);
+    CalculateDirLight(viewPos, normal, viewDir, matDiffColor, matSpecColor, diffuseLight, specularLight);
+
+    ivec3 clusterPos = CalculateClusterPos(viewPos.w);
     for (int i = 0; i < 16; ++i)
     {
         uint lightIndex = texelFetch(clusterTex12, clusterPos, 0).r;
         if (lightIndex > 0U)
         {
-            CalculateLight(lightIndex, worldPos, normal, matDiffColor, matSpecColor, diffuseLight, specularLight);
+            CalculateLight(lightIndex, viewPos, normal, viewDir, matDiffColor, matSpecColor, diffuseLight, specularLight);
             ++clusterPos.x;
         }
         else

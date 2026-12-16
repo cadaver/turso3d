@@ -148,7 +148,6 @@ private:
     ShadowMap* shadowMap;
     OcclusionBuffer* occlusionBuffer;
     Frustum frustum;
-    Matrix4 projectionMatrix;
     Matrix3x4 viewMatrix;
     uint16_t viewMask;
     Matrix4 lastClusterFrustumProj;

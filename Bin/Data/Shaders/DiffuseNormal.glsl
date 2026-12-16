@@ -4,23 +4,21 @@
 
 #include "Transform.glsl"
 
-out vec4 vWorldPos;
+out vec4 vViewPos;
 out vec3 vNormal;
 out vec3 vTangent;
 out vec3 vBinormal;
 out vec2 vTexCoord;
-out vec2 vScreenPos;
 
 #else
 
 #include "Lighting.glsl"
 
-in vec4 vWorldPos;
+in vec4 vViewPos;
 in vec3 vNormal;
 in vec3 vTangent;
 in vec3 vBinormal;
 in vec2 vTexCoord;
-in vec2 vScreenPos;
 out vec4 fragColor[2];
 
 layout(std140) uniform PerMaterialData3
@@ -44,14 +42,14 @@ vec3 DecodeNormal(vec4 normalInput)
 
 void vert()
 {
-    vWorldPos.xyz = GetWorldPos();
-    vNormal = GetWorldNormal();
-    vTangent = GetWorldTangent();
+    vec3 worldPos = GetWorldPos();
+    vViewPos.xyz = WorldToViewPos(worldPos);
+    vNormal = WorldToViewDir(GetWorldNormal());
+    vTangent = WorldToViewDir(GetWorldTangent());
     vBinormal = cross(vTangent, vNormal) * tangent.w;
     vTexCoord = texCoord;
-    gl_Position = vec4(vWorldPos.xyz, 1.0) * viewProjMatrix;
-    vWorldPos.w = CalculateDepth(gl_Position);
-    vScreenPos = CalculateScreenPos(gl_Position) * gl_Position.w;
+    gl_Position = vec4(worldPos, 1.0) * viewProjMatrix;
+    vViewPos.w = CalculateDepth(gl_Position);
 }
 
 void frag()
@@ -61,11 +59,11 @@ void frag()
 
     vec3 diffuseLight;
     vec3 specularLight;
-    CalculateLighting(vWorldPos, normal, vScreenPos * gl_FragCoord.w, matDiffColor, matSpecColor, diffuseLight, specularLight);
+    CalculateLighting(vViewPos, normal, matDiffColor, matSpecColor, diffuseLight, specularLight);
 
     vec4 texColor = texture(diffuseTex0, vTexCoord);
     vec3 finalColor = texColor.rgb * diffuseLight + specularLight;
 
-    fragColor[0] = vec4(mix(fogColor, finalColor, GetFogFactor(vWorldPos.w)), matDiffColor.a * texColor.a);
-    fragColor[1] = vec4((vec4(normal, 0.0) * viewMatrix) * 0.5 + 0.5, 1.0);
+    fragColor[0] = vec4(mix(fogColor, finalColor, GetFogFactor(vViewPos.w)), matDiffColor.a * texColor.a);
+    fragColor[1] = vec4(normal * 0.5 + 0.5, 1.0);
 }

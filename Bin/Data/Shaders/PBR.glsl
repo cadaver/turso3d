@@ -8,31 +8,25 @@
 
 #include "Transform.glsl"
 
-out vec4 vWorldPos;
+out vec4 vViewPos;
 out vec3 vNormal;
 #ifdef NORMALMAP
 out vec3 vTangent;
 out vec3 vBinormal;
-#else
-out vec3 vViewNormal;
 #endif
 out vec2 vTexCoord;
-out vec2 vScreenPos;
 
 #else
 
 #include "Lighting.glsl"
 
-in vec4 vWorldPos;
+in vec4 vViewPos;
 in vec3 vNormal;
 #ifdef NORMALMAP
 in vec3 vTangent;
 in vec3 vBinormal;
-#else
-in vec3 vViewNormal;
 #endif
 in vec2 vTexCoord;
-in vec2 vScreenPos;
 out vec4 fragColor[2];
 
 layout(std140) uniform PerMaterialData3
@@ -111,9 +105,10 @@ vec3 EvaluateLight(vec3 normal, vec3 viewDir, float NdotV, vec3 lightDir, vec4 l
     return (diffuse + specular) * ToLinear(lightColor.rgb) * NdotL;
 }
 
-vec3 CalculatePBRLighting(vec4 worldPos, vec3 normal, vec2 screenPos, vec3 diffuseColor, vec3 F0, float roughness, float occlusion)
+// Calculate lighting for a view space position (w = depth) and normal
+vec3 CalculatePBRLighting(vec4 viewPos, vec3 normal, vec3 diffuseColor, vec3 F0, float roughness, float occlusion)
 {
-    vec3 viewDir = normalize(GetCameraWorldPos() - worldPos.xyz);
+    vec3 viewDir = normalize(-viewPos.xyz);
     float NdotV = clamp(abs(dot(normal, viewDir)), 1e-4, 1.0);
     // Clamp the GGX alpha to avoid singular highlights at zero roughness
     float alpha = max(roughness * roughness, 0.002);
@@ -123,11 +118,11 @@ vec3 CalculatePBRLighting(vec4 worldPos, vec3 normal, vec2 screenPos, vec3 diffu
     if (dot(normal, dirLightDirection) > 0.0)
     {
         vec4 lightColor = dirLightColor;
-        lightColor.rgb *= GetDirLightShadow(worldPos);
+        lightColor.rgb *= GetDirLightShadow(viewPos);
         color += EvaluateLight(normal, viewDir, NdotV, dirLightDirection, lightColor, diffuseColor, F0, alpha);
     }
 
-    ivec3 clusterPos = CalculateClusterPos(screenPos, worldPos.w);
+    ivec3 clusterPos = CalculateClusterPos(viewPos.w);
     for (int i = 0; i < 16; ++i)
     {
         uint lightIndex = texelFetch(clusterTex12, clusterPos, 0).r;
@@ -135,7 +130,7 @@ vec3 CalculatePBRLighting(vec4 worldPos, vec3 normal, vec2 screenPos, vec3 diffu
             break;
 
         vec3 lightDir;
-        float atten = GetLightAttenuation(lightIndex, worldPos, normal, lightDir);
+        float atten = GetLightAttenuation(lightIndex, viewPos, normal, lightDir);
         if (atten > 0.0)
         {
             vec4 lightColor = lights[lightIndex].color;
@@ -154,18 +149,16 @@ vec3 CalculatePBRLighting(vec4 worldPos, vec3 normal, vec2 screenPos, vec3 diffu
 
 void vert()
 {
-    vWorldPos.xyz = GetWorldPos();
-    vNormal = GetWorldNormal();
+    vec3 worldPos = GetWorldPos();
+    vViewPos.xyz = WorldToViewPos(worldPos);
+    vNormal = WorldToViewDir(GetWorldNormal());
     #ifdef NORMALMAP
-    vTangent = GetWorldTangent();
+    vTangent = WorldToViewDir(GetWorldTangent());
     vBinormal = cross(vTangent, vNormal) * tangent.w;
-    #else
-    vViewNormal = (vec4(vNormal, 0.0) * viewMatrix) * 0.5 + 0.5;
     #endif
     vTexCoord = texCoord;
-    gl_Position = vec4(vWorldPos.xyz, 1.0) * viewProjMatrix;
-    vWorldPos.w = CalculateDepth(gl_Position);
-    vScreenPos = CalculateScreenPos(gl_Position) * gl_Position.w;
+    gl_Position = vec4(worldPos, 1.0) * viewProjMatrix;
+    vViewPos.w = CalculateDepth(gl_Position);
 }
 
 void frag()
@@ -214,7 +207,7 @@ void frag()
 
     vec3 diffuseColor = baseColor.rgb * (1.0 - metallic);
     vec3 F0 = mix(vec3(0.04), baseColor.rgb, metallic);
-    vec3 color = CalculatePBRLighting(vWorldPos, normal, vScreenPos * gl_FragCoord.w, diffuseColor, F0, roughness, occlusion);
+    vec3 color = CalculatePBRLighting(vViewPos, normal, diffuseColor, F0, roughness, occlusion);
     #endif
 
     vec3 emissive = matEmissiveColor.rgb;
@@ -223,10 +216,10 @@ void frag()
     #endif
     color += emissive;
 
-    fragColor[0] = vec4(mix(fogColor, ToGamma(color), GetFogFactor(vWorldPos.w)), baseColor.a);
-    #ifndef NORMALMAP
-    fragColor[1] = vec4(vViewNormal, 1.0);
+    fragColor[0] = vec4(mix(fogColor, ToGamma(color), GetFogFactor(vViewPos.w)), baseColor.a);
+    #ifdef UNLIT
+    fragColor[1] = vec4(vNormal * 0.5 + 0.5, 1.0);
     #else
-    fragColor[1] = vec4((vec4(normal, 0.0) * viewMatrix) * 0.5 + 0.5, 1.0);
+    fragColor[1] = vec4(normal * 0.5 + 0.5, 1.0);
     #endif
 }

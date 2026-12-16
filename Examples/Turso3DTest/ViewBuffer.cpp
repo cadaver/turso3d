@@ -12,10 +12,16 @@
 #include "Resource/Cache.h"
 #include "Resource/Image.h"
 
+static const char* ssaoFSDefines[] = {
+    "",
+    "ORTHOGRAPHIC",
+    nullptr
+};
+
 ViewBuffer::ViewBuffer() :
     ssao(false),
     multisample(1),
-    ssaoParameters(Vector4(0.15f, 1.0f, 0.175f, 0.15f))
+    ssaoParameters(Vector4(0.15f, 1.0f, 0.2f, 0.15f))
 {
     // Rendering result framebuffers and textures
     colorBuffer = Texture::Allocate();
@@ -48,8 +54,14 @@ ViewBuffer::ViewBuffer() :
     Shader* ssaoShader = Cache::Load<Shader>("Shaders/SSAO.glsl");
     Shader* ssaoBlurShader = Cache::Load<Shader>("Shaders/SSAOBlur.glsl");
 
-    ssaoProgram = ssaoShader ? ssaoShader->CreateProgram() : nullptr;
-    ssaoBlurProgram = ssaoBlurShader ? ssaoBlurShader->CreateProgram() : nullptr;
+    if (ssaoShader && ssaoBlurShader)
+    {
+        for (uint8_t i = 0; i < (uint8_t)SSAO_MAX_PROGRAMS; ++i)
+        {
+            ssaoPrograms[i] = ssaoShader->CreateProgram("", ssaoFSDefines[i]);
+            ssaoBlurPrograms[i] = ssaoBlurShader->CreateProgram("", ssaoFSDefines[i]);
+        }
+    }
 }
 
 ViewBuffer::~ViewBuffer()
@@ -70,8 +82,14 @@ void ViewBuffer::UpdateBuffers(bool ssao_, uint8_t multisample_)
     ssao = ssao_;
     multisample = multisample_ ? multisample_ : 1;
 
-    if (!ssaoProgram || !ssaoBlurProgram)
-        ssao = false;
+    for (uint8_t i = 0; i < (uint8_t)SSAO_MAX_PROGRAMS; ++i)
+    {
+        if (!ssaoPrograms[i] || !ssaoBlurPrograms[i])
+        {
+            ssao = false;
+            break;
+        }
+    }
 
     if (colorBuffer->Width() != width || colorBuffer->Height() != height || colorBuffer->Multisample() != multisample)
     {
@@ -144,6 +162,9 @@ void ViewBuffer::Render(View* view)
         float nearClip = camera->NearClip();
         Vector3 nearVec, farVec;
         camera->FrustumSize(nearVec, farVec);
+
+        ShaderProgram* ssaoProgram = ssaoPrograms[!camera->IsOrthographic() ? SSAO_PERSPECTIVE : SSAO_ORTHOGRAPHIC];
+        ShaderProgram* ssaoBlurProgram = ssaoBlurPrograms[!camera->IsOrthographic() ? SSAO_PERSPECTIVE : SSAO_ORTHOGRAPHIC];
 
         // Resolve multisampled depth and normals before rendering and use the resolved textures for SSAO sampling
         if (multisample > 1)

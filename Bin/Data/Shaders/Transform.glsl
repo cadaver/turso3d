@@ -85,15 +85,18 @@ vec3 GetWorldTangent()
 }
 #endif
 
+// Lighting is calculated in view space
+vec3 WorldToViewPos(vec3 worldPos)
+{
+    return vec4(worldPos, 1.0) * viewMatrix;
+}
+
+vec3 WorldToViewDir(vec3 worldDir)
+{
+    return vec4(worldDir, 0.0) * viewMatrix;
+}
+
 float CalculateDepth(vec4 outPos)
 {
     return dot(depthParameters.zw, outPos.zw);
-}
-
-vec2 CalculateScreenPos(vec4 outPos)
-{
-    return vec2(
-        outPos.x / outPos.w * 0.5 + 0.5,
-        -outPos.y / outPos.w * 0.5 + 0.5
-    );
 }

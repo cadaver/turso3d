@@ -23,7 +23,11 @@ ivec2 screenSize;
 
 float GetLinearDepth(float hwDepth)
 {
+#ifndef ORTHOGRAPHIC
     return depthReconstruct.y / (hwDepth - depthReconstruct.x);
+#else
+    return hwDepth;
+#endif
 }
 
 // Depth and normals are fetched from exact texels instead of using the (bilinear) samplers: interpolating hardware depth
@@ -39,11 +43,6 @@ vec2 TexelToUv(ivec2 texel)
     return (vec2(texel) + 0.5) * screenInvSize;
 }
 
-float SampleDepth(vec2 uv)
-{
-    return GetLinearDepth(texture(depthTex0, uv).r);
-}
-
 float FetchDepth(ivec2 texel)
 {
     return GetLinearDepth(texelFetch(depthTex0, texel, 0).r);
@@ -54,9 +53,18 @@ vec3 FetchNormal(ivec2 texel)
     return normalize(texelFetch(normalTex1, texel, 0).rgb * 2.0 - 1.0);
 }
 
+float SampleDepth(vec2 uv)
+{
+    return GetLinearDepth(texture(depthTex0, uv).r);
+}
+
 vec3 GetPosition(float depth, vec2 uv)
 {
+#ifndef ORTHOGRAPHIC
     vec3 pos = vec3((uv - 0.5) * frustumSize.xy, frustumSize.z) * depth;
+#else
+    vec3 pos = vec3((uv - 0.5) * frustumSize.xy, frustumSize.z * depth);
+#endif
     return pos;
 }
 
@@ -97,7 +105,12 @@ void frag()
     float depth = FetchDepth(centerTexel);
     vec3 pos = GetPosition(depth, uv);
 
+#ifndef ORTHOGRAPHIC
     float rad = min(aoParameters.x / pos.z, aoParameters.w);
+#else
+    float rad = min(aoParameters.x / frustumSize.x, aoParameters.w);
+#endif
+
     float ao = 0.0;
     float radThreshold = 6.0 * screenInvSize.x;
 

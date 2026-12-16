@@ -41,10 +41,10 @@ static const uint32_t INITIAL_DRAWABLES_TASKS = 64;
 struct PerViewUniforms
 {
     Matrix3x4 viewMatrix;
-    Matrix4 projectionMatrix;
     Matrix4 viewProjMatrix;
     Matrix3x4 cameraWorldMatrix;
     Vector4 depthParameters;
+    Vector4 clusterScreenParams;
     Color ambientColor;
     Color fogColor;
     Vector4 fogParameters;
@@ -234,7 +234,6 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
 
     frustum = camera->WorldFrustum();
     viewMatrix = camera->ViewMatrix();
-    projectionMatrix = camera->ProjectionMatrix();
     viewMask = camera->ViewMask();
 
     if (shadowMap)
@@ -598,7 +597,7 @@ void View::FinalizeLights()
         Light* light = lights[i];
         stats.visibleShadowViews += light->NumActiveShadowViews();
         light->FinalizeShadowViews();
-        light->FillData(lightData[i + 1]);
+        light->FillData(lightData[i + 1], viewMatrix, camera->WorldTransform());
         std::vector<ShadowView>& views = light->ShadowViews();
         for (auto it = views.begin(); it != views.end(); ++it)
             shadowViews.push_back(&*it);
@@ -795,9 +794,8 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
 
     float nearClip = camera_->NearClip();
     float farClip = camera_->FarClip();
-    perViewData.projectionMatrix = camera_->ProjectionMatrix();
     perViewData.viewMatrix = camera_->ViewMatrix();
-    perViewData.viewProjMatrix = perViewData.projectionMatrix * perViewData.viewMatrix;
+    perViewData.viewProjMatrix = camera_->ProjectionMatrix() * perViewData.viewMatrix;
     perViewData.cameraWorldMatrix = camera_->WorldTransform();
     perViewData.depthParameters = Vector4(nearClip, farClip, camera_->IsOrthographic() ? 0.5f : 0.0f, camera_->IsOrthographic() ? 0.5f : 1.0f / farClip);
 
@@ -806,6 +804,19 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
     // Set global lighting settings if is the main view
     if (isMainView)
     {
+        // Light cluster X & Y are calculated from gl_FragCoord, which is in framebuffer coordinates with Y pointing up,
+        // while the viewport uses top-left convention and cluster Y 0 is at the top of the viewport
+        const IntRect& viewport = Gfx::Viewport();
+        float invWidth = 1.0f / (float)Max(viewport.Width(), 1);
+        float invHeight = 1.0f / (float)Max(viewport.Height(), 1);
+        float viewportTop = (float)(Gfx::FrameBufferHeight() - viewport.top);
+        perViewData.clusterScreenParams = Vector4(
+            NUM_CLUSTER_X * invWidth,
+            -(float)NUM_CLUSTER_Y * invHeight,
+            -(float)viewport.left * NUM_CLUSTER_X * invWidth,
+            viewportTop * NUM_CLUSTER_Y * invHeight
+        );
+
         LightEnvironment* environment = scene->GetLightEnvironment();
         perViewData.ambientColor = environment->AmbientColor();
         perViewData.fogColor = environment->FogColor();
@@ -824,7 +835,8 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
     }
     else
     {
-        perViewData.dirLightDirection = Vector4(-dirLight->WorldDirection(), 0.0f);
+        // Lighting is calculated in view space
+        perViewData.dirLightDirection = Vector4(perViewData.viewMatrix * Vector4(-dirLight->WorldDirection(), 0.0f), 0.0f);
         perViewData.dirLightColor = dirLight->GetColor();
 
         if (dirLight->ShadowViews().size())
@@ -838,8 +850,9 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
             perViewData.dirLightShadowParameters = dirLight->ShadowParameters();
             perViewData.dirLightShadowRects[0] = views[0].uvRect;
             perViewData.dirLightShadowRects[1] = views[1].uvRect;
-            perViewData.dirLightShadowMatrices[0] = views[0].shadowMatrix;
-            perViewData.dirLightShadowMatrices[1] = views[1].shadowMatrix;
+            // Shadow matrices transform from view space
+            perViewData.dirLightShadowMatrices[0] = views[0].shadowMatrix * perViewData.cameraWorldMatrix;
+            perViewData.dirLightShadowMatrices[1] = views[1].shadowMatrix * perViewData.cameraWorldMatrix;
         }
         else
         {

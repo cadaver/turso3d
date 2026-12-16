@@ -720,18 +720,19 @@ float Light::DirShadowViewSize(float size, float texels) const
     return Max(sqrtSize * sqrtSize, shadowMinView);
 }
 
-void Light::FillData(LightData& data) const
+void Light::FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const
 {
     float cutoff = lightType == LIGHT_SPOT ? cosf(fov * 0.5f * M_DEGTORAD) : 0.0f;
-    data.position = Vector4(WorldPosition(), 1.0f);
-    data.direction = Vector4(-WorldDirection(), 0.0f);
+    data.position = Vector4(viewMatrix * WorldPosition(), 1.0f);
+    data.direction = Vector4(viewMatrix * Vector4(-WorldDirection(), 0.0f), 0.0f);
     data.attenuation = Vector4(1.0f / Max(range, M_EPSILON), cutoff, 1.0f / (1.0f - cutoff), 1.0f);
     data.color = EffectiveColor();
     if (shadowMap)
     {
         data.shadowParameters = ShadowParameters();
-        // Point light shadow parameters do not depend on any face being rendered this frame
-        data.shadowMatrix = lightType == LIGHT_POINT ? PointShadowMatrix() : shadowViews[0].shadowMatrix;
+        // Point light shadow parameters do not depend on any face being rendered this frame. The spot light shadow matrix
+        // transforms from view space
+        data.shadowMatrix = lightType == LIGHT_POINT ? PointShadowMatrix() : shadowViews[0].shadowMatrix * cameraWorldMatrix;
     }
     else
         data.shadowParameters = Vector4::ONE; // No shadows

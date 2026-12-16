@@ -15,7 +15,11 @@ out vec4 fragColor;
 
 float GetLinearDepth(float hwDepth)
 {
+#ifndef ORTHOGRAPHIC
     return depthReconstruct.y / (hwDepth - depthReconstruct.x);
+#else
+    return hwDepth;
+#endif
 }
 
 #endif
