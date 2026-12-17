@@ -57,7 +57,7 @@ target_link_libraries (${TARGET_NAME} PUBLIC ImGui Jolt MeshOptimizer MojoAL SDL
 if (WIN32)
     target_link_libraries (${TARGET_NAME} PUBLIC winmm opengl32)
 elseif (APPLE)
-    target_link_libraries (${TARGET_NAME} PUBLIC "-framework Carbon" "-framework Cocoa" "-framework OpenGL")
+    target_link_libraries (${TARGET_NAME} PUBLIC "-framework Carbon" "-framework Cocoa" "-framework OpenGL" "-framework AudioToolbox" "-framework AVFoundation" "-framework CoreAudio")
 else ()
     target_link_libraries (${TARGET_NAME} PUBLIC -lGL -lpthread)
 endif ()
