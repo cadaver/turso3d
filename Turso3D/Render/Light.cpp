@@ -718,15 +718,6 @@ void Light::FinalizeShadowViews()
     }
 }
 
-float Light::DirShadowViewSize(float size, float texels) const
-{
-    // Pad so that the original area stays inside the sampling margin after texel snapping
-    size *= texels / Max(texels - 2.0f * DIR_SHADOW_PADDING, 1.0f);
-    float sqrtQuantize = sqrtf(shadowQuantize);
-    float sqrtSize = ceilf(sqrtf(size) / sqrtQuantize) * sqrtQuantize;
-    return Max(sqrtSize * sqrtSize, shadowMinView);
-}
-
 void Light::FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const
 {
     float cutoff = lightType == LIGHT_SPOT ? cosf(fov * 0.5f * M_DEGTORAD) : 0.0f;
@@ -743,39 +734,6 @@ void Light::FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3
     }
     else
         data.shadowParameters = Vector4::ONE; // No shadows
-}
-
-Matrix4 Light::PointShadowMatrix() const
-{
-    int actualShadowMapSize = ActualShadowMapSize();
-    Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
-    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
-    float farClip = Range();
-    float q = farClip / (farClip - nearClip);
-    float r = -q * nearClip;
-
-    // Pack the atlas rect scale & offset, the face zoom and depth reconstruction parameters
-    Matrix4 shadowMatrix(Matrix4::IDENTITY);
-    shadowMatrix.m00 = actualShadowMapSize / textureSize.x;
-    shadowMatrix.m01 = actualShadowMapSize / textureSize.y;
-    shadowMatrix.m02 = (float)shadowRect.left / textureSize.x;
-    shadowMatrix.m03 = (textureSize.y - (float)shadowRect.bottom) / textureSize.y;
-    shadowMatrix.m10 = (float)(actualShadowMapSize - 4) / (float)actualShadowMapSize;
-    shadowMatrix.m11 = q;
-    shadowMatrix.m12 = r;
-    return shadowMatrix;
-}
-
-int Light::ShadowMapSize() const
-{
-    if (!shadowMap)
-        return 0;
-    
-    int textureSize = shadowMap->textures[ShadowTextureIndex()]->Height();
-    if (lightType != LIGHT_DIRECTIONAL)
-        textureSize = (int)(textureSize * shadowResolution);
-    
-    return textureSize;
 }
 
 void Light::AllocateShadowRect()
@@ -816,8 +774,50 @@ void Light::AllocateShadowRect()
         shadowTexture = nullptr;
         shadowRect = IntRect::ZERO;
         for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
-             it->lastRenderFrame = 0;
+            it->lastRenderFrame = 0;
     }
+}
+
+float Light::DirShadowViewSize(float size, float texels) const
+{
+    // Pad so that the original area stays inside the sampling margin after texel snapping
+    size *= texels / Max(texels - 2.0f * DIR_SHADOW_PADDING, 1.0f);
+    float sqrtQuantize = sqrtf(shadowQuantize);
+    float sqrtSize = ceilf(sqrtf(size) / sqrtQuantize) * sqrtQuantize;
+    return Max(sqrtSize * sqrtSize, shadowMinView);
+}
+
+Matrix4 Light::PointShadowMatrix() const
+{
+    int actualShadowMapSize = ActualShadowMapSize();
+    Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
+    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
+    float farClip = Range();
+    float q = farClip / (farClip - nearClip);
+    float r = -q * nearClip;
+
+    // Pack the atlas rect scale & offset, the face zoom and depth reconstruction parameters
+    Matrix4 shadowMatrix(Matrix4::IDENTITY);
+    shadowMatrix.m00 = actualShadowMapSize / textureSize.x;
+    shadowMatrix.m01 = actualShadowMapSize / textureSize.y;
+    shadowMatrix.m02 = (float)shadowRect.left / textureSize.x;
+    shadowMatrix.m03 = (textureSize.y - (float)shadowRect.bottom) / textureSize.y;
+    shadowMatrix.m10 = (float)(actualShadowMapSize - 4) / (float)actualShadowMapSize;
+    shadowMatrix.m11 = q;
+    shadowMatrix.m12 = r;
+    return shadowMatrix;
+}
+
+int Light::ShadowMapSize() const
+{
+    if (!shadowMap)
+        return 0;
+    
+    int textureSize = shadowMap->textures[ShadowTextureIndex()]->Height();
+    if (lightType != LIGHT_DIRECTIONAL)
+        textureSize = (int)(textureSize * shadowResolution);
+    
+    return textureSize;
 }
 
 void Light::SetLightTypeAttr(int type)

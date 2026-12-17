@@ -141,11 +141,13 @@ public:
     Frustum WorldFrustum() const;
     /// Return point light range sphere in world space.
     Sphere WorldSphere() const;
-    /// Return the preferred shadow map square dimension for one shadow view.
+    /// Return the preferred shadow view square size.
     int ShadowMapSize() const;
+    /// Return the actual square size of one shadow view in the allocated shadow rect, which may be smaller than preferred if the atlas was full.
+    int ActualShadowMapSize() const { return lightType == LIGHT_POINT ? shadowRect.Height() / 2 : shadowRect.Height(); }
     /// Return which ShadowMap texture the light renders to.
     uint32_t ShadowTextureIndex() const;
-    /// Return number of shadow views that are visible in main frustum and assumed to render. It will be corrected after FinalizeShadowViews().
+    /// Return number of shadow views that are visible in main frustum and assumed to render. Will be corrected after FinalizeShadowViews().
     uint32_t NumActiveShadowViews() const;
 
     void PostTransformUpdate(uint32_t threadIndex) override;
@@ -160,13 +162,11 @@ public:
     void FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const;
 
 private:
-    /// Return the size of one shadow view in the allocated shadow rect, which may be smaller than requested if the atlas was full.
-    int ActualShadowMapSize() const { return lightType == LIGHT_POINT ? shadowRect.Height() / 2 : shadowRect.Height(); }
     void AllocateShadowRect();
-    /// Return point light shadow parameters packed in a matrix for shaders. Requires an allocated shadow rect.
-    Matrix4 PointShadowMatrix() const;
     /// Return directional light shadow view size along one axis from the size of the area to cover, including padding for texel snapping and filtering, and quantization.
     float DirShadowViewSize(float size, float texels) const;
+    /// Return point light shadow parameters packed in a matrix for shaders. Requires an allocated shadow rect.
+    Matrix4 PointShadowMatrix() const;
     void SetLightTypeAttr(int type);
     int LightTypeAttr() const;
 
