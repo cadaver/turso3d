@@ -2,6 +2,8 @@
 
 #include "Allocator.h"
 
+#include <cstdint>
+
 static AllocatorBlock* AllocatorGetBlock(AllocatorBlock* allocator, size_t nodeSize, size_t capacity)
 {
     if (!capacity)
