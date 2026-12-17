@@ -15,7 +15,6 @@
 #include "../IO/Log.h"
 #include "../IO/MemoryBuffer.h"
 #include "../IO/Stream.h"
-#include "../IO/StringUtils.h"
 #include "../Resource/Cache.h"
 
 #include <algorithm>

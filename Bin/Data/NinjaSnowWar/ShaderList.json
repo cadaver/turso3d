@@ -1,0 +1,47 @@
+[
+  {
+    "fsDefines": "",
+    "shader": "Shaders/DebugLines.glsl",
+    "vsDefines": ""
+  },
+  {
+    "fsDefines": "HQSHADOW",
+    "shader": "Shaders/Diffuse.glsl",
+    "vsDefines": "SKINNED_INSTANCED"
+  },
+  {
+    "fsDefines": "HQSHADOW",
+    "shader": "Shaders/Diffuse.glsl",
+    "vsDefines": "INSTANCED"
+  },
+  {
+    "fsDefines": "",
+    "shader": "Shaders/DiffuseUnlit.glsl",
+    "vsDefines": "INSTANCED"
+  },
+  {
+    "fsDefines": "",
+    "shader": "Shaders/DiffuseUnlitColor.glsl",
+    "vsDefines": "BILLBOARD"
+  },
+  {
+    "fsDefines": "HQSHADOW",
+    "shader": "Shaders/NoTexture.glsl",
+    "vsDefines": "INSTANCED"
+  },
+  {
+    "fsDefines": "",
+    "shader": "Shaders/Shadow.glsl",
+    "vsDefines": "INSTANCED"
+  },
+  {
+    "fsDefines": "",
+    "shader": "Shaders/Shadow.glsl",
+    "vsDefines": "SKINNED_INSTANCED"
+  },
+  {
+    "fsDefines": "",
+    "shader": "Shaders/UI.glsl",
+    "vsDefines": ""
+  }
+]

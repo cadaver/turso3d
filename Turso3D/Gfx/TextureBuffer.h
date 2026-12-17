@@ -5,7 +5,7 @@
 #include "GfxDefs.h"
 #include "../Base/RefPtr.h"
 
-/// GPU buffer texture of RGBA32F texels, read in shaders with texelFetch() from a samplerBuffer. Intended for large per-frame data such as skin matrices. Not supported on WebGL2 / OpenGL ES 3.0.
+/// GPU buffer texture of RGBA32F texels, read in shaders with texelFetch() from a samplerBuffer. Intended for large per-frame data such as skin matrices. Not supported on a web build (GLES3).
 class TextureBuffer : public RefCounted
 {
 public:

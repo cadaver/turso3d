@@ -66,8 +66,13 @@ int NumberPostfix(const std::string& string)
 }
 
 ShaderProgram::ShaderProgram() :
-    program(0)
+    program(0),
+    attributes(0),
+    vsDefinesLength(0),
+    fsDefinesLength(0)
 {
+    for (size_t i = 0; i < MAX_PRESET_UNIFORMS; ++i)
+        presetUniforms[i] = 0;
 }
 
 ShaderProgram::~ShaderProgram()
@@ -79,8 +84,47 @@ ShaderProgram::~ShaderProgram()
 
 bool ShaderProgram::Define(const std::string& sourceCode, const std::string& shaderName_, const std::string& vsDefines, const std::string& fsDefines)
 {
-    shaderName = vsDefines.length() ? (shaderName_ + " " + vsDefines + " " + fsDefines) : (shaderName_ + " " + fsDefines);
+    shaderName = shaderName_;
+    vsDefinesLength = 0;
+    fsDefinesLength = 0;
+
+    if (vsDefines.length())
+    {
+        vsDefinesStart = (uint16_t)shaderName.length() + 1;
+        shaderName += " " + vsDefines;
+        vsDefinesLength = (uint16_t)shaderName.length() - vsDefinesStart;
+    }
+    if (fsDefines.length())
+    {
+        fsDefinesStart = (uint16_t)shaderName.length() + 1;
+        shaderName += " " + fsDefines;
+        fsDefinesLength = (uint16_t)shaderName.length() - fsDefinesStart;
+    }
+
     return Create(sourceCode, Split(vsDefines), Split(fsDefines));
+}
+
+bool ShaderProgram::Bind()
+{
+    if (!program)
+        return false;
+
+    if (boundProgram == this)
+        return true;
+
+    glUseProgram(program);
+    boundProgram = this;
+    return true;
+}
+
+std::string ShaderProgram::VSDefines() const
+{
+    return vsDefinesLength ? shaderName.substr(vsDefinesStart, vsDefinesLength) : JSONValue::emptyString;
+}
+
+std::string ShaderProgram::FSDefines() const
+{
+    return fsDefinesLength ? shaderName.substr(fsDefinesStart, fsDefinesLength) : JSONValue::emptyString;
 }
 
 int ShaderProgram::Uniform(const std::string& name) const
@@ -97,19 +141,6 @@ int ShaderProgram::Uniform(StringHash name) const
 {
     auto it = uniforms.find(name);
     return it != uniforms.end() ? it->second : -1;
-}
-
-bool ShaderProgram::Bind()
-{
-    if (!program)
-        return false;
-
-    if (boundProgram == this)
-        return true;
-
-    glUseProgram(program);
-    boundProgram = this;
-    return true;
 }
 
 bool ShaderProgram::Create(const std::string& sourceCode, const std::vector<std::string>& vsDefines, const std::vector<std::string>& fsDefines)

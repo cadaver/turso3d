@@ -1,5 +1,6 @@
 // For conditions of distribution and use, see copyright notice in License.txt
 
+#include "GLHeaders.h"
 #include "Shader.h"
 #include "ShaderProgram.h"
 #include "../Base/ThreadSafeAllocator.h"
@@ -9,6 +10,7 @@
 #include "../Resource/Cache.h"
 
 #include <algorithm>
+#include <set>
 
 Shader::Shader()
 {
@@ -60,6 +62,53 @@ ShaderProgram* Shader::CreateProgram(const std::string& vsDefinesIn, const std::
     programs[hashPair] = newVariation;
     programs[normalizedHashPair] = newVariation;
     return newVariation;
+}
+
+void Shader::ListPrograms(JSONValue& dest)
+{
+    std::vector<Resource*> allShaders = Cache::ResourcesByType<Shader>();
+    
+    for (auto it = allShaders.begin(); it != allShaders.end(); ++it)
+    {
+        Shader* shader = static_cast<Shader*>(*it);
+
+        // The programs are stored with both normalized & non-normalized defines. Store only the unique programs
+        std::set<ShaderProgram*> programs;
+        for (auto pIt = shader->programs.begin(); pIt != shader->programs.end(); ++pIt)
+            programs.insert(pIt->second);
+
+        for (auto pIt = programs.begin(); pIt != programs.end(); ++pIt)
+        {
+            JSONValue entry;
+            entry["shader"] = shader->Name();
+            entry["vsDefines"] = (*pIt)->VSDefines();
+            entry["fsDefines"] = (*pIt)->FSDefines();
+            dest.Push(entry);
+        }
+    }
+}
+
+bool Shader::PreloadProgram(const JSONValue& programList, size_t& idx)
+{
+    if (idx < programList.Size())
+    {
+        const JSONValue& entry = programList[idx++];
+        Shader* shader = Cache::Load<Shader>(entry["shader"].GetString());
+        if (shader)
+        {
+#ifndef GL_ES_VERSION_3_0
+            const std::string& vsDefines = entry["vsDefines"].GetString();
+#else
+            std::string vsDefines = entry["vsDefines"].GetString();
+            ReplaceInPlace(vsDefines, "SKINNED_INSTANCED", "SKINNED");
+#endif
+            const std::string& fsDefines = entry["fsDefines"].GetString();
+            LOGINFOF("Preloading shader %s %s %s", shader->Name().c_str(), vsDefines.c_str(), fsDefines.c_str());
+            shader->CreateProgram(vsDefines, fsDefines);
+        }
+    }
+
+    return idx >= programList.Size();
 }
 
 std::string Shader::NormalizeDefines(const std::string& defines)

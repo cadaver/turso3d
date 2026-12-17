@@ -28,6 +28,11 @@ public:
 
     const std::string& SourceCode() const { return sourceCode; }
 
+    /// List all created programs from shader resources for preloading as a JSON array.
+    static void ListPrograms(JSONValue& dest);
+    /// Preload one program from the list created by ListPrograms(). On a web build unsupported skinned-instanced programs are loaded as skinned instead. Return true when has reached the end.
+    static bool PreloadProgram(const JSONValue& programList, size_t& idx);
+
 private:
     std::string NormalizeDefines(const std::string& defines);
     bool ProcessIncludes(std::string& code, Stream& source);

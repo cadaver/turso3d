@@ -20,6 +20,8 @@ public:
     bool Bind();
 
     const std::string& ShaderName() const { return shaderName; }
+    std::string VSDefines() const;
+    std::string FSDefines() const;
     /// Return bitmask of vertex attributes used by the program.
     uint32_t Attributes() const { return attributes; }
     /// Return uniform locations by name hash.
@@ -41,4 +43,8 @@ private:
     std::map<StringHash, int> uniforms;
     int presetUniforms[MAX_PRESET_UNIFORMS];
     std::string shaderName;
+    uint16_t vsDefinesStart;
+    uint16_t vsDefinesLength;
+    uint16_t fsDefinesStart;
+    uint16_t fsDefinesLength;
 };

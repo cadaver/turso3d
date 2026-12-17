@@ -8,7 +8,6 @@
 #include "../Gfx/Texture.h"
 #include "../Gfx/UniformBuffer.h"
 #include "../IO/Log.h"
-#include "../IO/StringUtils.h"
 #include "../Resource/JSONFile.h"
 #include "../Resource/Cache.h"
 

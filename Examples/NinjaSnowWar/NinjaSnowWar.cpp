@@ -13,15 +13,18 @@
 #include "Base/Timer.h"
 #include "Base/Tasks.h"
 #include "Gfx/Gfx.h"
+#include "Gfx/Shader.h"
 #include "Input/Input.h"
 #include "IO/File.h"
 #include "IO/FS.h"
+#include "IO/StringUtils.h"
 #include "Render/DebugRenderer.h"
 #include "Render/Material.h"
 #include "Render/OcclusionBuffer.h"
 #include "Render/ShadowMap.h"
 #include "Render/View.h"
 #include "Resource/Cache.h"
+#include "Resource/JSONFile.h"
 #include "Scene/Scene.h"
 #include "UI/UI.h"
 
@@ -48,6 +51,54 @@ public:
         Cache::AddSearchDir(FS::ExecutableDir() + "Data/NinjaSnowWar");
         Audio::Init();
         Audio::SetDefaultAttenuation(2.0f, FLT_MAX, 0.33f);
+
+        InitShaderPreload();
+
+        return true;
+    }
+
+    void InitShaderPreload()
+    {
+        preloading = true;
+        preloadIdx = 0;
+
+        AutoPtr<Stream> shaderListFile = Cache::Open("ShaderList.json");
+        if (shaderListFile)
+        {
+            JSONFile shaderListJson;
+            shaderListJson.Load(shaderListFile);
+            shaderPreloadList = shaderListJson.Root();
+        }
+    }
+
+    void UpdateShaderPreload()
+    {
+        size_t numShaders = shaderPreloadList.Size();
+        // Repeat if more shaders to load
+        bool done = Shader::PreloadProgram(shaderPreloadList, preloadIdx);
+
+        Gfx::Clear();
+
+        if (numShaders)
+        {
+            ImDrawList* list = ImGui::GetForegroundDrawList();
+            std::string shaderText = FormatString("Preloading shaders %d%%", preloadIdx * 100 / numShaders);
+            ImVec2 msgSize = ImGui::CalcTextSize(shaderText.c_str(), nullptr);
+            list->AddText(ImVec2((Gfx::Width() - msgSize.x) / 2, (Gfx::Height() - msgSize.y) / 2), IM_COL32(255, 255, 64, 255), shaderText.c_str());
+        }
+
+        UI::Render();
+        Gfx::Present();
+
+        if (done)
+        {
+            preloading = false;
+            InitGame();
+        }
+    }
+
+    void InitGame()
+    {
         Input::SetMouseRelative(true);
 
         scene = Scene::Allocate();
@@ -63,7 +114,6 @@ public:
         music.SetGain(0.5f);
 
         frameTimer.Reset();
-        return true;
     }
 
     bool RunFrame() override
@@ -74,6 +124,13 @@ public:
 
         Input::Update();
 
+        if (preloading)
+        {
+            UpdateShaderPreload();
+            FrameMark;
+            return !Input::ShouldExit();
+        }
+
 #ifndef __EMSCRIPTEN__
         if (Input::KeyPressed(SDLK_ESCAPE))
             return false;
@@ -81,13 +138,13 @@ public:
 
         if (Input::KeyPressed(SDLK_F5))
         {
-            File saveFile("NinjaSnowWar.json", FILE_WRITE);
+            File saveFile(FS::ExecutableDir() + "NinjaSnowWar.json", FILE_WRITE);
             game.Save(saveFile);
         }
 
         if (Input::KeyPressed(SDLK_F9))
         {
-            File loadFile("NinjaSnowWar.json", FILE_READ);
+            File loadFile(FS::ExecutableDir() + "NinjaSnowWar.json", FILE_READ);
             if (loadFile.IsOpen())
                 game.Load(loadFile);
         }
@@ -131,6 +188,16 @@ public:
 
     void Uninit() override
     {
+        // Dump loaded shaders so far to preload them next time
+        std::string shaderListName = FS::ExecutableDir() + "Data/NinjaSnowWar/ShaderList.json";
+        if (!FS::FileExists(shaderListName))
+        {
+            JSONFile shaderList;
+            Shader::ListPrograms(shaderList.Root());
+            File saveFile(shaderListName, FILE_WRITE);
+            shaderList.Save(saveFile);
+        }
+
         game.Stop();
         game.FreeResources();
         scene.Reset();
@@ -149,6 +216,10 @@ private:
     View view;
     OcclusionBuffer occlusion;
     DebugRenderer debug;
+    
+    JSONValue shaderPreloadList;
+    size_t preloadIdx;
+    bool preloading;
 };
 
 App* app = nullptr;
