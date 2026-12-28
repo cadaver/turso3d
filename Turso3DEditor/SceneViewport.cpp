@@ -17,7 +17,7 @@
 #include <cmath>
 
 static const int MIN_VIEW_SIZE = 8;
-static const int GRID_SIZE = 100;
+static const int GRID_SIZE = 250;
 static const float MARKER_RADIUS = 6.0f;
 static const float MARKER_PICK_RADIUS = 9.0f;
 static const float MAX_GROUND_DISTANCE = 200.0f;
@@ -495,26 +495,39 @@ void SceneViewport::AddDebugGeometry()
 
     if (showGrid)
     {
-        Color gridColor(0.4f, 0.4f, 0.4f);
         Vector3 cameraPosition = camera.WorldPosition();
         IntVector3 intPosition((int)cameraPosition.x, (int)cameraPosition.y, (int)cameraPosition.z);
         intPosition.y = abs(intPosition.y);
         int multiplier = 1;
-        while (intPosition.y >= 25)
+        int halfGridSize = GRID_SIZE / 2;
+        Color gridColor(0.4f, 0.4f, 0.4f);
+        Color hiresGridColor = gridColor;
+        hiresGridColor.a = (30 - intPosition.y) / 45.0f;
+
+        while (intPosition.y >= 30)
         {
             multiplier *= 10;
             intPosition /= 10;
+            halfGridSize /= 10;
         }
 
-        for (int z = intPosition.z - GRID_SIZE / 2; z <= intPosition.z + GRID_SIZE / 2; ++z)
+        for (int z = intPosition.z - halfGridSize; z <= intPosition.z + halfGridSize; ++z)
         {
+            Color color = z ? gridColor : Color(1.0f, 0.3f, 0.3f);
+            if (multiplier == 1 && z % 10)
+                color = hiresGridColor;
+
             float offset = (float)z * multiplier;
-            debug.AddLine(Vector3((float)(intPosition.x - GRID_SIZE / 2) * multiplier, 0.0f, offset), Vector3((float)(intPosition.x + GRID_SIZE / 2) * multiplier, 0.0f, offset), z ? gridColor : Color(1.0f, 0.3f, 0.3f));
+            debug.AddLine(Vector3((float)(intPosition.x - halfGridSize) * multiplier, 0.0f, offset), Vector3((float)(intPosition.x + halfGridSize) * multiplier, 0.0f, offset), color);
         }
-        for (int x = intPosition.x - GRID_SIZE / 2; x <= intPosition.x + GRID_SIZE / 2; ++x)
+        for (int x = intPosition.x - halfGridSize; x <= intPosition.x + halfGridSize; ++x)
         {
+            Color color = x ? gridColor : Color(1.0f, 0.3f, 0.3f);
+            if (multiplier == 1 && x % 10)
+                color = hiresGridColor;
+
             float offset = (float)x * multiplier;
-            debug.AddLine(Vector3(offset, 0.0f, (float)(intPosition.z - GRID_SIZE / 2) * multiplier), Vector3(offset, 0.0f, (float)(intPosition.z + GRID_SIZE / 2) * multiplier), x ? gridColor : Color(0.3f, 0.3f, 1.0f));
+            debug.AddLine(Vector3(offset, 0.0f, (float)(intPosition.z - halfGridSize) * multiplier), Vector3(offset, 0.0f, (float)(intPosition.z + halfGridSize) * multiplier), color);
         }
     }
 

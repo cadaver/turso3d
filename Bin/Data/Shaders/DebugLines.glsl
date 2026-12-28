@@ -22,5 +22,5 @@ void vert()
 
 void frag()
 {
-    fragColor = vec4(vColor.rgb, 1.0);
+    fragColor = vColor;
 }
