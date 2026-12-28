@@ -91,6 +91,8 @@ public:
     static VertexBuffer* GetVertexBuffer();
     /// Return the index buffer shared by all billboard sets.
     static IndexBuffer* GetIndexBuffer();
+    /// Upload the frame's billboard vertices of all billboard sets to the shared vertex buffer, and grow the index buffer if necessary. Called by PerObjectData.
+    static void UploadVertices(const BillboardVertex* vertices, size_t numVertices);
 
 private:
     void UpdateInternal(bool fromPrepare);

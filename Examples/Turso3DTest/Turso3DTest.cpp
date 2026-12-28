@@ -2,7 +2,6 @@
 
 #include "App.h"
 #include "Turso3D.h"
-#include "ViewBuffer.h"
 #include "Audio/Audio.h"
 #include "Audio/AudioFile.h"
 #include "Audio/AudioSource.h"
@@ -38,9 +37,11 @@
 #include "Render/OcclusionBuffer.h"
 #include "Render/Octree.h"
 #include "Render/ParticleEmitter.h"
+#include "Render/PlanarReflection.h"
 #include "Render/ShadowMap.h"
 #include "Render/StaticModel.h"
 #include "Render/View.h"
+#include "Render/ViewRenderer.h"
 #include "Resource/Cache.h"
 #include "Resource/Image.h"
 #include "Scene/Logic.h"
@@ -187,7 +188,7 @@ public:
         Input::SetMouseRelative(true);
 
         scene = Scene::Allocate();
-        viewBuffer = new ViewBuffer();
+        renderer = new ViewRenderer();
         shadowMap.Init(1024, 2048, FMT_D16);
 
         CreateBeep();
@@ -243,12 +244,14 @@ public:
                 if (ImGui::Button("Preset 4"))
                     CreateScenePreset(3);
                 ImGui::Combo("Shadows", &shadowMode, "None\0Low\0High\0");
-                ImGui::Checkbox("SSAO", &ssao);
+                if (ImGui::Checkbox("SSAO", &ssao))
+                    scene->GetLightEnvironment()->SetSSAO(ssao);
+
                 ImGui::Checkbox("Multisample", &multisample);
                 ImGui::Checkbox("Animate", &animate);
-                bool instancedSkinning = BatchResult::InstancedSkinning();
+                bool instancedSkinning = PerObjectData::InstancedSkinning();
                 if (ImGui::Checkbox("Instanced skinning", &instancedSkinning))
-                    BatchResult::SetInstancedSkinning(instancedSkinning);
+                    PerObjectData::SetInstancedSkinning(instancedSkinning);
                 ImGui::Checkbox("Occlusion", &useOcclusion);
                 ImGui::Checkbox("Octree debug", &octreeDebug);
                 ImGui::Checkbox("Physics debug", &physicsDebug);
@@ -305,7 +308,10 @@ public:
         }
 
         if (Input::KeyPressed(SDLK_2))
+        {
             ssao = !ssao;
+            scene->GetLightEnvironment()->SetSSAO(ssao);
+        }
         if (Input::KeyPressed(SDLK_3))
             useOcclusion = !useOcclusion;
         if (Input::KeyPressed(SDLK_4))
@@ -424,16 +430,11 @@ public:
 
         // Use higher bias for the larger shadow sampling kernel to reduce artifacts
         float biasMul = shadowMode > 1 ? 1.25f : 1.0f;
-        view.RenderShadowMaps(biasMul, biasMul);
+        
+        // Render the shadow maps, linked reflection views and finally the main view. Use a backbuffer blit when necessary (SSAO)
+        renderer->Render(nullptr, &view, &debug, multisample ? 4 : 1, biasMul, biasMul);
 
-        // Update the viewbuffer's SSAO and multisample config and use it to render the main view
-        viewBuffer->UpdateBuffers(ssao, multisample ? 4 : 1);
-        viewBuffer->Render(&view);
-        // Render debug using the proper depth buffer, then blit to backbuffer (loses the depth)
-        debug.Render();
-        viewBuffer->Blit();
-
-        // The occlusion & shadow debug are just 2D overlays and don't depend on depth
+        // The occlusion & shadow debug are just 2D overlays and don't depend on depth, so they can be done after ViewRenderer blit (when using SSAO) has already been performed
         IntVector2 pixelSize = Gfx::RenderSize();
         int debugViewHeight = pixelSize.y / 4;
 
@@ -448,7 +449,7 @@ public:
         if (viewStats)
         {
             ImDrawList* list = ImGui::GetBackgroundDrawList();
-            list->AddText(ImVec2(8, 8), IM_COL32(255, 255, 0, 255), view.Stats().ToString().c_str());
+            list->AddText(ImVec2(8, 8), IM_COL32(255, 255, 0, 255), view.CombinedStatsString().c_str());
         }
 
         UI::Render();
@@ -464,7 +465,7 @@ public:
     void Uninit() override
     {
         scene.Reset();
-        viewBuffer.Reset();
+        renderer.Reset();
         Cache::Uninit();
         Audio::Uninit();
         Tasks::Uninit();
@@ -638,6 +639,22 @@ private:
 
             {
                 Node* node = scene->CreateNode();
+                node->SetPosition(Vector3(-50.0f, 25.0f, -1.0f));
+                node->SetScale(Vector3(70.0f, 1.0f, 35.0f));
+                node->SetRotation(Quaternion(-90.0f, Vector3::RIGHT));
+
+                StaticModel* model = node->CreateComponent<StaticModel>();
+                model->SetModel(Cache::Load<Model>("Plane.mdl"));
+
+                PlanarReflection* reflection = node->CreateComponent<PlanarReflection>();
+                reflection->SetRenderSize(IntVector2(1024, 512));
+                reflection->SetReflectionAxis(Vector3::UP);
+                // Modify the color tint in the cloned reflection material
+                model->GetMaterial(0)->SetUniform("matDiffColor", Vector4(1.0f, 1.0f, 1.25f, 1.0f));
+            }
+
+            {
+                Node* node = scene->CreateNode();
                 node->SetPosition(Vector3(0.0f, 25.0f, 0.0f));
                 node->SetScale(Vector3(1.0f, 50.0f, 1008.0f));
 
@@ -699,9 +716,9 @@ private:
                 model->SetMaterial(Cache::Load<Material>("Stone.json"));
             }
 
-            for (int i = 0; i < 500; ++i)
+            GLTFFile* gltf = Cache::Load<GLTFFile>("Agent.glb");
+            for (int i = 0; gltf && i < 500; ++i)
             {
-                GLTFFile* gltf = Cache::Load<GLTFFile>("Agent.glb");
                 const NodeDesc* root = gltf->FirstRootNode();
                 if (root)
                 {
@@ -844,7 +861,7 @@ private:
 
     HiresTimer frameTimer;
     AutoPtr<Scene> scene;
-    AutoPtr<ViewBuffer> viewBuffer;
+    AutoPtr<ViewRenderer> renderer;
     RefPtr<AudioFile> beep;
     RefPtr<Material> customMat;
     ShadowMap shadowMap;

@@ -147,7 +147,7 @@ void OcclusionBuffer::Init(int bufferWidth_, float minScreenSize_, uint32_t tria
 void OcclusionBuffer::SetView(Camera* camera)
 {
     viewProj = camera->ProjectionMatrix(false) * camera->ViewMatrix();
-    flipWinding = camera->FlipVertical();
+    flipWinding = camera->FlipCullMode();
     
     int bufferHeight = Max((int)(bufferWidth / camera->AspectRatio() + 0.5f), 1);
     SetSize(bufferWidth, bufferHeight);

@@ -35,8 +35,15 @@ public:
     void SetOrthographic(bool enable) { orthographic = enable; }
     /// Set whether to flip the projection vertically, for example when rendering to a texture that is later sampled upside down.
     void SetFlipVertical(bool enable) { flipVertical = enable; }
-    /// Set bitmask of view layers to render. Drawables are rendered if their view layer bits intersect the mask.
+    /// Set whether to flip the culling mode. Should be enabled if either flipping vertically or rendering a reflection.
+    void SetFlipCullMode(bool enable) { flipCullMode = enable; }
+    /// Set a world space clip plane to use as an oblique near plane, for example for reflection rendering. Geometry on the negative side of the plane is clipped. Takes effect only when enabled and the camera is on the negative side of the plane.
+    void SetClipPlane(const Plane& plane) { clipPlane = plane; }
+    /// Set whether to use the oblique near clip plane.
+    void SetUseClipPlane(bool enable) { useClipPlane = enable; }
+    /// Set bitmask of view layers to render. Drawables are rendered if their view layer bits intersect the mask. Default is all layers.
     void SetViewMask(uint16_t mask) { viewMask = mask; }
+    /// Move the camera with a world space translation vector.
     void Translate(const Vector3& translation) { worldTransform.Translate(translation); }
 
     float FarClip() const { return farClip; }
@@ -49,12 +56,16 @@ public:
     float LodBias() const { return lodBias; }
     bool IsOrthographic() const { return orthographic; }
     bool FlipVertical() const { return flipVertical; }
+    bool FlipCullMode() const { return flipCullMode; }
+    const Plane& ClipPlane() const { return clipPlane; }
+    bool UseClipPlane() const { return useClipPlane; }
     uint16_t ViewMask() const { return viewMask; }
 
     Vector3 WorldPosition() const { return worldTransform.Translation(); }
     Quaternion WorldRotation() const { return worldTransform.Rotation(); }
     Vector3 WorldDirection() const { return worldTransform.Rotation() * Vector3::FORWARD; }
     const Matrix3x4& WorldTransform() const { return worldTransform; }
+    /// Return world space frustum. If the oblique clip plane is in use, it replaces the near plane.
     Frustum WorldFrustum() const;
     /// Return world space frustum with custom near and far clip distances, for example for shadow cascade splits.
     Frustum WorldSplitFrustum(float nearClip, float farClip) const;
@@ -62,8 +73,8 @@ public:
     /// Return view space frustum with custom near and far clip distances.
     Frustum ViewSpaceSplitFrustum(float nearClip, float farClip) const;
     Matrix3x4 ViewMatrix() const { return WorldTransform().Inverse(); }
-    /// Return projection matrix. If API-specific, maps depth to OpenGL's -1 to 1 range instead of 0 to 1.
-    Matrix4 ProjectionMatrix(bool apiSpecific = true) const;
+    /// Return projection matrix. If API-specific, maps depth to OpenGL's -1 to 1 range instead of 0 to 1. Clippng iis also possible to disable.
+    Matrix4 ProjectionMatrix(bool apiSpecific = true, bool includeClipPlane = true) const;
     /// Return the top-right corners of the near and far planes in view space.
     void FrustumSize(Vector3& near, Vector3& far) const;
     /// Return half of the vertical view size: at unit distance for perspective, or in world units for orthographic.
@@ -86,8 +97,11 @@ private:
     float orthoSize;
     bool orthographic;
     bool flipVertical;
+    bool flipCullMode;
+    bool useClipPlane;
     uint16_t viewMask;
 
+    Plane clipPlane;
     Matrix3x4 worldTransform;
     float nearClip;
     float farClip;

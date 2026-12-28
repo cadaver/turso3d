@@ -67,6 +67,21 @@ void Logic::SetUpdateMode(uint32_t newMode)
         }
     }
 
+    if ((newMode & UPDATE_VIEW_POST) != (updateMode & UPDATE_VIEW_POST))
+    {
+        if (newMode & UPDATE_VIEW_POST)
+            scene->logicPostViewUpdates.push_back(this);
+        else
+        {
+            auto it = std::find(scene->logicPostViewUpdates.begin(), scene->logicPostViewUpdates.end(), this);
+            if (it != scene->logicPostViewUpdates.end())
+            {
+                *it = scene->logicPostViewUpdates.back();
+                scene->logicPostViewUpdates.pop_back();
+            }
+        }
+    }
+
     updateMode = newMode;
 }
 
@@ -79,7 +94,7 @@ void Logic::SetScene(Scene* scene_, uint32_t id_, uint32_t oldId)
         Init();
     else
     {
-        // Remove from main updates with the old id
+        // Remove from main thread updates with the old id
         if (oldId)
         {
             uint64_t updateBit = 1ULL << (oldId & NODE_BIT_MASK);
@@ -110,5 +125,9 @@ void Logic::Update(float /*deltaTime*/)
 }
 
 void Logic::PostUpdate(uint32_t /*threadIndex*/, float /*deltaTime*/)
+{
+}
+
+void Logic::PostViewUpdate(View* /*view*/)
 {
 }

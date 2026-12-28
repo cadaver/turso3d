@@ -5,6 +5,7 @@
 #include "../Gfx/GfxDefs.h"
 #include "../Math/BoundingBox.h"
 #include "../Math/Matrix3x4.h"
+#include "PerObjectData.h"
 
 #include <cassert>
 #include <vector>
@@ -106,7 +107,7 @@ struct Batch
 
     /// Sort a collection of batches, and if a valid instance write pos specified, convert static batches with adjacent same state to instances.
     /// If a valid billboard write pos specified, write billboard vertices in sort order and merge adjacent billboard batches with the same pass into one draw.
-    static void Sort(std::vector<Batch>& batches, bool byDistance, Matrix3x4* instanceVertexData, uint32_t instanceWritePos = M_MAX_UINT, BillboardVertex* billboardVertexData = nullptr, uint32_t billboardWritePos = M_MAX_UINT);
+    static void Sort(std::vector<Batch>& batches, bool byDistance, uint32_t instanceWritePos = M_MAX_UINT, uint32_t billboardWritePos = M_MAX_UINT);
 };
 
 /// Stored instance matrix copy operation.
@@ -211,7 +212,7 @@ struct BatchResult
     {
         SkinMatrixSource src;
         src.matrices = matrices;
-        src.destOffset = AllocateSkinMatrices(byteSize);
+        src.destOffset = PerObjectData::AllocateSkinMatrices(byteSize);
         src.byteSize = byteSize;
         skinMatrixSources.push_back(src);
 
@@ -223,26 +224,6 @@ struct BatchResult
     void Merge(const BatchResult& result);
     /// Create renderable instanced batches from the static opaque and skinned batch groups.
     void CreateGroupBatches();
-
-    /// Reset the per-frame allocators for instance, skin matrix and billboard data. Called by View.
-    static void ResetPerObjectAllocations();
-    /// Allocate instance matrices and return the start index. Threadsafe.
-    static uint32_t AllocateInstanceMatrices(uint32_t count);
-    /// Allocate skin matrix data and return the byte offset. Allocated as bytes instead of matrices due to uniform offset alignment requirement when not using instanced skinning. Threadsafe.
-    static uint32_t AllocateSkinMatrices(uint16_t byteSize);
-    /// Allocate skin instance data and return the start index. Threadsafe.
-    static uint32_t AllocateSkinInstances(uint32_t count);
-    /// Allocate billboard vertices and return the start index. Called by View after batch collection. Threadsafe.
-    static uint32_t AllocateBillboards(uint32_t count);
-    static uint32_t InstanceMatrixCount();
-    static uint32_t SkinMatrixDataSize();
-    static uint32_t SkinInstanceCount();
-    static uint32_t BillboardCount();
-
-    /// Set whether to use instanced skinning (skin matrices in a texture buffer.) Not supported on WebGL2, where per-model uniform buffer ranges are always used. Change only between frames.
-    static void SetInstancedSkinning(bool enable);
-    /// Return whether instanced skinning is in use.
-    static bool InstancedSkinning();
 
     BatchGroupKey lastKey;
     StaticBatchGroup* lastGroup;
@@ -266,10 +247,8 @@ struct MainBatchResult : public BatchResult
     BoundingBox cascadeClipBounds[2];
     /// Visible geometry bounds clipped to each cascade's clip bounds.
     BoundingBox receiverBounds[2];
-    /// Last frame's combined clipped visible geometry bounds for focusing directional light shadows. Set by View.
-    BoundingBox lastReceiverBounds[2];
-    /// Whether the last frame's bounds are valid. If not, directional light shadows are not focused.
-    bool lastReceiverBoundsValid;
+    /// Last frame's combined clipped visible geometry bounds (2 cascades) for focusing directional light shadows, or null if not valid, in which case the shadows are not focused. Set by View.
+    const BoundingBox* lastReceiverBounds;
     std::vector<Light*> lights;
     ShadowMap* shadowMap;
 

@@ -282,7 +282,7 @@ void BillboardSet::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resu
             result.AddAlphaBatch(batch);
             result.alphaBillboardVertices += numVertices;
         }
-    } 
+    }
 }
 
 uint32_t BillboardSet::WriteVertices(BillboardVertex* dest) const
@@ -317,6 +317,59 @@ VertexBuffer* BillboardSet::GetVertexBuffer()
 IndexBuffer* BillboardSet::GetIndexBuffer()
 {
     return indexBuffer ? indexBuffer : indexBuffer = new IndexBuffer();
+}
+
+/// Fill quad indices (2 triangles per billboard) for a number of billboards.
+template <class T> static void FillBillboardIndices(std::vector<uint8_t>& dest, size_t numBillboards)
+{
+    dest.resize(numBillboards * 6 * sizeof(T));
+    T* indices = (T*)dest.data();
+
+    for (size_t i = 0; i < numBillboards; ++i)
+    {
+        T base = (T)(i * 4);
+        T* bbIndices = &indices[i * 6];
+        bbIndices[0] = base; bbIndices[1] = base + 1; bbIndices[2] = base + 2;
+        bbIndices[3] = base; bbIndices[4] = base + 2; bbIndices[5] = base + 3;
+    }
+}
+
+void BillboardSet::UploadVertices(const BillboardVertex* vertices, size_t numVertices)
+{
+    if (!numVertices)
+        return;
+
+    VertexBuffer* vb = GetVertexBuffer();
+    IndexBuffer* ib = GetIndexBuffer();
+
+    if (vb->NumVertices() < numVertices)
+    {
+        static const std::vector<VertexElement> elements {
+            VertexElement(ELEM_VECTOR3, SEM_POSITION),
+            VertexElement(ELEM_UBYTE4, SEM_COLOR),
+            VertexElement(ELEM_VECTOR2, SEM_TEXCOORD, 0),
+            VertexElement(ELEM_VECTOR2, SEM_TEXCOORD, 1),
+        };
+        vb->Define(USAGE_DYNAMIC, numVertices, elements, vertices);
+    }
+    else
+        vb->SetData(0, numVertices, vertices);
+
+    // The indices only depend on the billboard count. Grow to the next power of two to not regenerate them often when the count grows slowly
+    size_t numBillboards = numVertices / 4;
+    if (ib->NumIndices() < numBillboards * 6)
+    {
+        std::vector<uint8_t> indexData;
+
+        size_t capacity = NextPowerOfTwo((uint32_t)Max(numBillboards, (size_t)256));
+        bool largeIndices = capacity * 4 > 0x10000;
+        if (largeIndices)
+            FillBillboardIndices<uint32_t>(indexData, capacity);
+        else
+            FillBillboardIndices<uint16_t>(indexData, capacity);
+
+        ib->Define(USAGE_DEFAULT, capacity * 6, largeIndices ? sizeof(uint32_t) : sizeof(uint16_t), indexData.data());
+    }
 }
 
 void BillboardSet::SetMaterialAttr(const ResourceRef& value)

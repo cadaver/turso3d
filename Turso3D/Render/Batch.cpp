@@ -3,24 +3,16 @@
 #include "Batch.h"
 #include "BillboardSet.h"
 #include "Material.h"
-#include "../Base/ThreadUtils.h"
 #include "../Gfx/GfxDefs.h"
-#include "../Gfx/TextureBuffer.h"
-#include "../Math/Matrix3x4.h"
 
 #include <algorithm>
-#include <atomic>
 #include <unordered_map>
-#include <tracy/Tracy.hpp>
 
-static std::atomic<uint32_t> instanceMatrixCount(0);
-static std::atomic<uint32_t> skinMatrixDataSize(0);
-static std::atomic<uint32_t> skinInstanceCount(0);
-static bool instancedSkinning = TextureBuffer::IsSupported();
-static std::atomic<uint32_t> billboardCount(0);
-
-void Batch::Sort(std::vector<Batch>& batches, bool byDistance, Matrix3x4* instanceMatrixData, uint32_t instanceWritePos, BillboardVertex* billboardVertexData, uint32_t billboardWritePos)
+void Batch::Sort(std::vector<Batch>& batches, bool byDistance, uint32_t instanceWritePos, uint32_t billboardWritePos)
 {
+    Matrix3x4* instanceMatrixData = PerObjectData::InstanceMatrices();
+    BillboardVertex* billboardVertexData = PerObjectData::BillboardVertices();
+
     if (!byDistance)
         std::sort(batches.begin(), batches.end(), [](const Batch& lhs, const Batch& rhs) { return lhs.sortKey < rhs.sortKey; });
     else
@@ -232,7 +224,7 @@ void BatchResult::Merge(const BatchResult& result)
 
 void BatchResult::CreateGroupBatches()
 {
-    CreateGroupBatchesImpl(opaqueBatchGroups, &StaticBatchGroup::matrices, SP_INSTANCED, &AllocateInstanceMatrices, opaqueBatches,
+    CreateGroupBatchesImpl(opaqueBatchGroups, &StaticBatchGroup::matrices, SP_INSTANCED, &PerObjectData::AllocateInstanceMatrices, opaqueBatches,
         [this](const Matrix3x4* const* matrices, uint32_t destOffset, uint32_t count)
         {
             InstanceMatrixSource src;
@@ -242,7 +234,7 @@ void BatchResult::CreateGroupBatches()
             groupMatrixSources.push_back(src);
         });
 
-    CreateGroupBatchesImpl(skinnedBatchGroups, &SkinnedBatchGroup::skinStarts, SP_SKINNED_INSTANCED, &AllocateSkinInstances, opaqueBatches,
+    CreateGroupBatchesImpl(skinnedBatchGroups, &SkinnedBatchGroup::skinStarts, SP_SKINNED_INSTANCED, &PerObjectData::AllocateSkinInstances, opaqueBatches,
         [this](const uint32_t* skinStarts, uint32_t destOffset, uint32_t count)
         {
             SkinInstanceSource src;
@@ -253,71 +245,9 @@ void BatchResult::CreateGroupBatches()
         });
 }
 
-void BatchResult::ResetPerObjectAllocations()
-{
-    instanceMatrixCount.store(0);
-    skinMatrixDataSize.store(0);
-    skinInstanceCount.store(0);
-    billboardCount.store(0);
-}
-
-uint32_t BatchResult::AllocateInstanceMatrices(uint32_t count)
-{
-    return instanceMatrixCount.fetch_add(count);
-}
-
-uint32_t BatchResult::AllocateSkinMatrices(uint16_t byteSize)
-{
-    // Texture buffer skinning only needs whole matrices, while uniform buffer ranges must obey the offset alignment
-    uint32_t alignment = instancedSkinning ? (uint32_t)sizeof(Matrix3x4) : uniformOffsetAlignment;
-    uint32_t size = (byteSize + alignment - 1) / alignment * alignment;
-
-    return skinMatrixDataSize.fetch_add(size);
-}
-
-uint32_t BatchResult::AllocateSkinInstances(uint32_t count)
-{
-    return skinInstanceCount.fetch_add(count);
-}
-
-uint32_t BatchResult::AllocateBillboards(uint32_t count)
-{
-    return billboardCount.fetch_add(count);
-}
-
-uint32_t BatchResult::InstanceMatrixCount()
-{
-    return instanceMatrixCount.load();
-}
-
-uint32_t BatchResult::SkinMatrixDataSize()
-{
-    return skinMatrixDataSize.load();
-}
-
-uint32_t BatchResult::SkinInstanceCount()
-{
-    return skinInstanceCount.load();
-}
-
-uint32_t BatchResult::BillboardCount()
-{
-    return billboardCount.load();
-}
-
-void BatchResult::SetInstancedSkinning(bool enable)
-{
-    instancedSkinning = enable && TextureBuffer::IsSupported();
-}
-
-bool BatchResult::InstancedSkinning()
-{
-    return instancedSkinning;
-}
-
 void MainBatchResult::CreateCombinedGroupBatches(std::vector<Batch>& dest, std::vector<MainBatchResult>& results)
 {
-    CreateCombinedGroupBatchesImpl(results, &BatchResult::opaqueBatchGroups, &StaticBatchGroup::matrices, SP_INSTANCED, &AllocateInstanceMatrices, dest,
+    CreateCombinedGroupBatchesImpl(results, &BatchResult::opaqueBatchGroups, &StaticBatchGroup::matrices, SP_INSTANCED, &PerObjectData::AllocateInstanceMatrices, dest,
         [](BatchResult& result, const Matrix3x4* const* matrices, uint32_t destOffset, uint32_t count)
         {
             InstanceMatrixSource src;
@@ -327,7 +257,7 @@ void MainBatchResult::CreateCombinedGroupBatches(std::vector<Batch>& dest, std::
             result.groupMatrixSources.push_back(src);
         });
 
-    CreateCombinedGroupBatchesImpl(results, &BatchResult::skinnedBatchGroups, &SkinnedBatchGroup::skinStarts, SP_SKINNED_INSTANCED, &AllocateSkinInstances, dest,
+    CreateCombinedGroupBatchesImpl(results, &BatchResult::skinnedBatchGroups, &SkinnedBatchGroup::skinStarts, SP_SKINNED_INSTANCED, &PerObjectData::AllocateSkinInstances, dest,
         [](BatchResult& result, const uint32_t* skinStarts, uint32_t destOffset, uint32_t count)
         {
             SkinInstanceSource src;

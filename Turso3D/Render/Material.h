@@ -36,13 +36,15 @@ public:
     void SetParent(Material* material);
     void LoadJSON(const JSONValue& source);
     void SaveJSON(JSONValue& dest) const;
+    /// Set shader while keeping existing defines.
+    void SetShader(Shader* shader);
     /// Set shader and pass-specific defines. These are combined with the global and material defines when creating shader programs.
-    void SetShader(Shader* shader, const std::string& vsDefines = JSONValue::emptyString, const std::string& fsDefines = JSONValue::emptyString);
+    void SetShader(Shader* shader, const std::string& vsDefines, const std::string& fsDefines);
     /// Set cached shaders to be recreated.
     void ResetShaderPrograms() { shadersDirty = true; }
     void SetRenderState(BlendMode blendMode, CompareMode depthTest = CMP_LESS, bool colorWrite = true, bool depthWrite = true);
     /// Apply renderstate. Culling mode is taken from the parent material.
-    void Bind();
+    void Bind(bool flipWinding = false);
 
     /// Return shader program for a geometry type (SP_* constant), creating it on first use. Not threadsafe; called from view rendering.
     ShaderProgram* GetShaderProgram(uint8_t programBits)
@@ -147,8 +149,8 @@ public:
     /// Return the default untextured material used for drawables with no material assigned, creating it on first use.
     static Material* DefaultMaterial();
     static void FreeDefaultMaterial();
-    static const std::string& GlobalVSDefines() { return globalVSDefines; }
-    static const std::string& GlobalFSDefines() { return globalFSDefines; }
+    static const std::string& GlobalVSDefines();
+    static const std::string& GlobalFSDefines();
 
 private:
     void CreateOrUpdateUniformBuffer();
@@ -164,10 +166,6 @@ private:
     std::string vsDefines;
     std::string fsDefines;
     bool uniformsDirty;
-
-    static RefPtr<Material> defaultMaterial;
-    static std::string globalVSDefines;
-    static std::string globalFSDefines;
 };
 
 /// Vertex shader defines for each SP_* geometry type.

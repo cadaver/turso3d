@@ -37,11 +37,11 @@ AssetPreview::~AssetPreview()
 void AssetPreview::Init()
 {
     IntVector2 size(IMAGE_SIZE, IMAGE_SIZE);
-    colorBuffer = Texture::Allocate();
-    depthBuffer = Texture::Allocate();
-    colorBuffer->Define(TEX_2D, size, FMT_RGBA8, IMAGE_MULTISAMPLE);
-    depthBuffer->Define(TEX_2D, size, FMT_D32, IMAGE_MULTISAMPLE);
-    viewFbo.Define(colorBuffer, depthBuffer);
+    colorTexture = Texture::Allocate();
+    depthTexture = Texture::Allocate();
+    colorTexture->Define(TEX_2D, size, FMT_RGBA8, IMAGE_MULTISAMPLE);
+    depthTexture->Define(TEX_2D, size, FMT_D32, IMAGE_MULTISAMPLE);
+    viewFbo.Define(colorTexture, depthTexture);
 
     scene = Scene::Allocate();
     LightEnvironment* environment = scene->GetLightEnvironment();

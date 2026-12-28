@@ -5,14 +5,17 @@
 #include "Component.h"
 #include "../Base/RefPtr.h"
 
-// Logic component update mode bits.
+class View;
+
+// Logic component update mode bits. These can be combined.
 /// No automatic updates.
 static const uint32_t UPDATE_MANUAL = 0;
-/// Update() is called in the main thread during Scene::Update().
+/// Update() is called on the main thread during Scene::Update().
 static const uint32_t UPDATE_MAIN = 1;
 /// PostUpdate() is called in worker threads during Scene::PostUpdate().
 static const uint32_t UPDATE_WORKER_POST = 2;
-static const uint32_t UPDATE_MAIN_AND_WORKER_POST = 3;
+/// PostViewUpdate() is called on the main thread at the end of a View::Update() that referred to the component's scene.
+static const uint32_t UPDATE_VIEW_POST = 4;
 
 /// Base class for game logic components that can be updated during Scene::Update() or Scene::PostUpdate().
 class Logic : public Component, public WeakRefCounted
@@ -36,6 +39,8 @@ public:
     virtual void Update(float deltaTime); 
     /// Worker thread update in arbitrary order. Should only touch own node with no creations/deletions. Physics will update concurrently.
     virtual void PostUpdate(uint32_t threadIndex, float deltaTime);
+    /// Main thread post view update in registration order.
+    virtual void PostViewUpdate(View* view);
 
 protected:
     uint32_t updateMode;

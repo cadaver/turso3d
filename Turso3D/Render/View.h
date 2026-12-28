@@ -3,42 +3,22 @@
 #pragma once
 
 #include "Batch.h"
+#include "LightClusters.h"
 #include "../Math/Frustum.h"
 
 #include <atomic>
 
 class Camera;
-class FrameBuffer;
 class Light;
 class OcclusionBuffer;
-class Pass;
 class Scene;
-class UniformBuffer;
-class VertexBuffer;
 struct CopyDrawableDataTask;
-struct CullLightsTask;
 struct CullOctantsTask;
-struct Geometry;
-struct LightData;
 struct Octant;
 struct ProcessDrawablesTask;
 struct ShadowMap;
 struct ShadowView;
 struct SortBatchesTask;
-
-static const uint32_t NUM_CLUSTER_X = 16;
-static const uint32_t NUM_CLUSTER_Y = 8;
-static const uint32_t NUM_CLUSTER_Z = 8;
-static const uint32_t MAX_LIGHTS = 255;
-static const uint32_t MAX_LIGHTS_CLUSTER = 16;
-
-static const uint32_t TU_SHADOWCASCADE = 8;
-static const uint32_t TU_SHADOWATLAS = 9;
-static const uint32_t TU_FACESELECTION1 = 10;
-static const uint32_t TU_FACESELECTION2 = 11;
-static const uint32_t TU_LIGHTCLUSTERDATA = 12;
-/// Texture buffer of skin matrices for instanced skinning. Must match the number postfix of the sampler in Transform.glsl.
-static const uint32_t TU_SKINMATRIXBUFFER = 13;
 
 static const uint32_t MAX_DRAWABLE_BATCH_OCTANTS = 16;
 
@@ -54,14 +34,6 @@ struct DrawableBatch
     std::pair<Octant*, uint8_t> octants[MAX_DRAWABLE_BATCH_OCTANTS];
     uint32_t numOctants;
     uint32_t numDrawables;
-};
-
-/// Forward+ light 3D grid element with frustum and number of lights / light distances collected so far.
-struct ClusterCullData
-{
-    Frustum frustum;
-    uint32_t numLights;
-    float distances[16];
 };
 
 /// %Scene rendering stats.
@@ -88,11 +60,8 @@ struct ViewStats
 /// %Scene rendering view. Records draw calls from visible drawables from a camera viewpoint and renders them.
 class View
 {
-    friend struct CopyDrawableDataTask;
-    friend struct CullLightsTask;
     friend struct CullOctantsTask;
     friend struct ProcessDrawablesTask;
-    friend struct SortBatchesTask;
 
 public:
     View();
@@ -104,21 +73,36 @@ public:
     void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr, bool collectOccluded = false);
     /// Upload per-object data and render shadowcasters. Shadow views that have stayed static from last frame are skipped. Re-bind your main framebuffer afterward.
     void RenderShadowMaps(float depthBiasMul = 1.0f, float slopeScaleBiasMul = 1.0f);
+    /// Render linked temporary views. Shadowcasters should be rendered first. Re-bind your main framebuffer afterward.
+    void RenderLinkedViews();
     /// Render both opaque and transparent batches sequentially to the same framebuffer.
     void Render();
     /// Upload per-object data (if not uploaded by shadow rendering) and light data, clear to fog color and render opaque batches. Must be rendered first before transparencies, as otherwise light data is not current.
     void RenderOpaque();
     /// Render transparent batches separately.
     void RenderAlpha();
+
     /// Return the render stats after rendering.
     const ViewStats& Stats() const { return stats; }
-
     Scene* GetScene() const { return scene; }
     Camera* GetCamera() const { return camera; }
     /// Whether occlusion was tested during the last Update().
     bool OcclusionActive() const { return occlusionActive; }
     /// Return occluded octant & drawable bounding boxes for debug drawing if collectOccluded was specified.
     std::vector<const BoundingBox*> OccludedBounds() const;
+    /// Return linked views, which can be inspected for their own rendering stats.
+    const std::vector<std::pair<View*, FrameBuffer*> >& LinkedViews() const { return linkedViews; }
+    /// Return combined stats string of this view and linked views, with each on their own row.
+    std::string CombinedStatsString() const;
+
+    /// Add a temporary view linked to this view and update it immediately. It will inherit the shadowmap, and will be rendered to the specified framebuffer dring RenderLinkedViews(). Used for e.g. reflections.
+    View* AddLinkedView(Camera* viewCamera, FrameBuffer* dest);
+    /// Get a non-linked temporary view for rendering.
+    static View* GetTemporaryView();
+    /// Reset temporary views for the next frame. Called by Gfx::Present().
+    static void ResetTemporaryViews();
+    /// Free all temporary views.
+    static void FreeTemporaryViews();
 
 private:
     void InitTasks();
@@ -130,28 +114,23 @@ private:
     void FlushDrawableBatch(uint32_t threadIndex, DrawableBatch& batch);
     void ProcessDrawables(uint32_t threadIndex, const DrawableBatch& batch);
     void FinalizeLights();
+    void AddShadowViews(Light* light, bool used);
     void FinalizeBatches();
-    void ResizePerObjectData();
     bool QueueCullOctantsTask(Octant* octant, uint8_t planeMask);
     void QueueCopyDrawableDataTask(size_t& taskIdx, const BatchResult& result);
-    void QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, uint32_t instanceWritePos, bool byDistance = false, uint32_t billboardWritePos = M_MAX_UINT);
+    void QueueSortBatchesTask(size_t& taskIdx, std::vector<Batch>& batches, bool byDistance, uint32_t instanceWritePos = M_MAX_UINT, uint32_t billboardWritePos = M_MAX_UINT);
     void UpdatePerViewUniforms(Camera* camera, bool isMainView);
-    void UpdatePerObjectBuffers();
-    void UpdateLightBuffers();
     void BindLightBuffers();
     void RenderBatches(const std::vector<Batch>& batches, uint32_t& batchCount, uint32_t& triangleCount);
-    void DefineClusterFrustums();
-    void DefineFaceSelectionTextures();
 
     Scene* scene;
     Camera* camera;
+    Camera* lodCamera;
     ShadowMap* shadowMap;
     OcclusionBuffer* occlusionBuffer;
     Frustum frustum;
-    Matrix3x4 viewMatrix;
     uint16_t viewMask;
-    Matrix4 lastClusterFrustumProj;
-    bool clusterFrustumsDirty;
+    bool isLinked;
 
     /// Selected occluders sorted by pointer, to skip testing them against their own (possibly lower LOD) geometry
     std::vector<Drawable*> sortedOccluders;
@@ -179,14 +158,12 @@ private:
     Light* dirLight;
     std::vector<Light*> lights;
     std::vector<ShadowView*> shadowViews;
+    LightClusters lightClusters;
 
-    AutoArrayPtr<LightData> lightData;
-    AutoArrayPtr<ClusterCullData> clusterCullData;
-    AutoArrayPtr<uint8_t> clusterData;
+    std::vector<std::pair<View*, FrameBuffer*> > linkedViews;
 
     std::vector<AutoPtr<CullOctantsTask> > cullOctantsTasks;
     std::vector<AutoPtr<ProcessDrawablesTask> > processDrawablesTasks;
     std::vector<AutoPtr<CopyDrawableDataTask> > copyDrawableDataTasks;
     std::vector<AutoPtr<SortBatchesTask> > sortBatchesTasks;
-    std::vector<AutoPtr<CullLightsTask> > cullLightsTasks;
 };

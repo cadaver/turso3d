@@ -58,6 +58,8 @@ public:
 
 protected:
     void UpdateBounds();
+    /// Queue the skin matrices for copying to the per-object data, once per frame, and update skinning if needed.
+    void AllocateSkinMatrices(uint32_t threadIndex, BatchResult& result, uint16_t matrixDataSize);
     void CheckUpdateSkinning(uint32_t threadIndex);
     void CreateBones();
     void CreateBonesRecursive(const NodeDesc& boneDesc, Node* parent, const SkinIndexMap& skinIndices);

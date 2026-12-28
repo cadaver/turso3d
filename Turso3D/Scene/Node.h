@@ -165,5 +165,5 @@ private:
     uint32_t firstChildId;
     uint32_t lastChildId;
     bool temporary;
-    // TODO: room for more variables to keep 64byte alignment
+    // TODO: room for more variables to keep 48byte alignment
 };

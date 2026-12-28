@@ -20,6 +20,7 @@
 class Node;
 class Scene;
 class SceneDocument;
+class ViewRenderer;
 struct EditorSettings;
 
 /// Panel that renders the scene to a texture, and handles camera movement and selecting nodes with the mouse.
@@ -114,10 +115,11 @@ private:
     IntVector2 pixelSize;
 
     View view;
+    AutoPtr<ViewRenderer> renderer;
     ShadowMap shadowMap;
     OcclusionBuffer occlusion;
     DebugRenderer debug;
-    AutoPtr<Texture> colorBuffer;
-    AutoPtr<Texture> depthBuffer;
+    AutoPtr<Texture> colorTexture;
+    AutoPtr<Texture> depthTexture;
     FrameBuffer viewFbo;
 };

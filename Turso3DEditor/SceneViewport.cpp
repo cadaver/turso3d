@@ -9,6 +9,7 @@
 #include "Render/Drawable.h"
 #include "Render/Material.h"
 #include "Render/Octree.h"
+#include "Render/ViewRenderer.h"
 #include "Scene/Node.h"
 #include "UI/UI.h"
 
@@ -16,7 +17,7 @@
 #include <cmath>
 
 static const int MIN_VIEW_SIZE = 8;
-static const int GRID_SIZE = 20;
+static const int GRID_SIZE = 100;
 static const float MARKER_RADIUS = 6.0f;
 static const float MARKER_PICK_RADIUS = 9.0f;
 static const float MAX_GROUND_DISTANCE = 200.0f;
@@ -74,8 +75,9 @@ SceneViewport::~SceneViewport()
 void SceneViewport::Init()
 {
     shadowMap.Init(cascadeSize, atlasSize, FMT_D16);
-    colorBuffer = Texture::Allocate();
-    depthBuffer = Texture::Allocate();
+    colorTexture = Texture::Allocate();
+    depthTexture = Texture::Allocate();
+    renderer = new ViewRenderer();
 }
 
 void SceneViewport::ApplySettings(const EditorSettings& settings)
@@ -92,7 +94,7 @@ void SceneViewport::ApplySettings(const EditorSettings& settings)
         cascadeSize = settings.cascadeSize;
         atlasSize = settings.atlasSize;
         // Before Init() only store the sizes
-        if (colorBuffer)
+        if (colorTexture)
             shadowMap.Init(cascadeSize, atlasSize, FMT_D16);
     }
 }
@@ -150,7 +152,7 @@ bool SceneViewport::Draw(float dt)
 
     // Framebuffer textures have bottom-left origin
     list->AddCallback(SetOpaqueBlend, nullptr);
-    list->AddImage(ToTextureID(colorBuffer), position, end, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    list->AddImage(ToTextureID(colorTexture), position, end, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
     list->AddCallback(SetAlphaBlend, nullptr);
 
     bool pressed = activated && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
@@ -184,7 +186,7 @@ bool SceneViewport::Draw(float dt)
 
 void SceneViewport::DrawRenderStats()
 {
-    const std::string& statsText = view.Stats().ToString();
+    const std::string& statsText = view.CombinedStatsString();
 
     float statsRowWidth = (float)size.x - 16.0f;
     ImVec2 statsPos(position.x + 8, position.y + 8);
@@ -230,11 +232,7 @@ void SceneViewport::Render(bool updateScene, float dt)
 
     IntRect rect(0, 0, pixelSize.x, pixelSize.y);
 
-    view.RenderShadowMaps();
-    Gfx::SetFrameBuffer(&viewFbo);
-    Gfx::SetViewport(rect);
-    view.Render();
-    debug.Render();
+    renderer->Render(&viewFbo, &view, &debug);
 
     int debugViewHeight = pixelSize.y / 4;
 
@@ -394,12 +392,14 @@ void SceneViewport::DrawToolbar()
 
 void SceneViewport::UpdateBuffers()
 {
-    if (colorBuffer->Size2D() == pixelSize)
+    if (colorTexture->Size2D() == pixelSize)
         return;
 
-    colorBuffer->Define(TEX_2D, pixelSize, FMT_RGBA8);
-    depthBuffer->Define(TEX_2D, pixelSize, FMT_D32);
-    viewFbo.Define(colorBuffer, depthBuffer);
+    colorTexture->Define(TEX_2D, pixelSize, FMT_RGBA8);
+    colorTexture->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
+    depthTexture->Define(TEX_2D, pixelSize, FMT_D32);
+    depthTexture->DefineSampler(FILTER_BILINEAR, ADDRESS_CLAMP);
+    viewFbo.Define(colorTexture, depthTexture);
 }
 
 void SceneViewport::UpdateCamera(float dt, bool hovered)
@@ -496,13 +496,25 @@ void SceneViewport::AddDebugGeometry()
     if (showGrid)
     {
         Color gridColor(0.4f, 0.4f, 0.4f);
-        float extent = (float)GRID_SIZE;
-
-        for (int i = -GRID_SIZE; i <= GRID_SIZE; ++i)
+        Vector3 cameraPosition = camera.WorldPosition();
+        IntVector3 intPosition((int)cameraPosition.x, (int)cameraPosition.y, (int)cameraPosition.z);
+        intPosition.y = abs(intPosition.y);
+        int multiplier = 1;
+        while (intPosition.y >= 25)
         {
-            float offset = (float)i;
-            debug.AddLine(Vector3(offset, 0.0f, -extent), Vector3(offset, 0.0f, extent), i ? gridColor : Color(0.3f, 0.3f, 1.0f));
-            debug.AddLine(Vector3(-extent, 0.0f, offset), Vector3(extent, 0.0f, offset), i ? gridColor : Color(1.0f, 0.3f, 0.3f));
+            multiplier *= 10;
+            intPosition /= 10;
+        }
+
+        for (int z = intPosition.z - GRID_SIZE / 2; z <= intPosition.z + GRID_SIZE / 2; ++z)
+        {
+            float offset = (float)z * multiplier;
+            debug.AddLine(Vector3((float)(intPosition.x - GRID_SIZE / 2) * multiplier, 0.0f, offset), Vector3((float)(intPosition.x + GRID_SIZE / 2) * multiplier, 0.0f, offset), z ? gridColor : Color(1.0f, 0.3f, 0.3f));
+        }
+        for (int x = intPosition.x - GRID_SIZE / 2; x <= intPosition.x + GRID_SIZE / 2; ++x)
+        {
+            float offset = (float)x * multiplier;
+            debug.AddLine(Vector3(offset, 0.0f, (float)(intPosition.z - GRID_SIZE / 2) * multiplier), Vector3(offset, 0.0f, (float)(intPosition.z + GRID_SIZE / 2) * multiplier), x ? gridColor : Color(0.3f, 0.3f, 1.0f));
         }
     }
 

@@ -9,6 +9,7 @@ Experimental C++ 3D / game engine technology partially based on the Urho3D codeb
 - Caching of static shadow maps
 - Software rasterized occlusion that works on both the octree hierarchy and individual drawables
 - Automatic static instancing (both opaque and alpha), skinned instancing (not on WebGL2) and merging of billboard draws with same state
+- Rendering of linked sub-views like reflections
 - SSAO
 - Library integrations: cgltf for GLB/GLTF loading, Dear ImGui for UI, Jolt for physics, meshoptimizer for occluder model generation and MojoAL for positional audio
 - NinjaSnowWar from Urho3D ported as a C++ example game

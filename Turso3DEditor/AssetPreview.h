@@ -56,8 +56,8 @@ private:
     RefPtr<Model> sphere;
     Camera camera;
     View view;
-    AutoPtr<Texture> colorBuffer;
-    AutoPtr<Texture> depthBuffer;
+    AutoPtr<Texture> colorTexture;
+    AutoPtr<Texture> depthTexture;
     FrameBuffer viewFbo;
     FrameBuffer imageFbo;
 

@@ -32,8 +32,7 @@ void vert()
 
 void frag()
 {
-    // Relative depth difference at which a sample's weight has fallen to 1/e
-    const float depthTolerance = 0.05;
+    const float depthTolerance = 0.01;
     const float threshold = 1.0 / 1024.0;
 
     ivec2 ssaoSize = textureSize(ssaoTex0, 0);

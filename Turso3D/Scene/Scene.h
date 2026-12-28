@@ -147,6 +147,7 @@ public:
     std::vector<uint64_t> logicUpdateBits;
     std::vector<uint64_t> logicUpdatePages;
     std::vector<Logic*> logicPostUpdates;
+    std::vector<Logic*> logicPostViewUpdates;
     
     // Node id's that can be reused
     std::set<uint32_t> freeNodeIds;

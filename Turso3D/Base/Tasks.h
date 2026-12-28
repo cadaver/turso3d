@@ -22,12 +22,12 @@ struct Task
 };
 
 /// Return task at index from a reusable task vector, allocating new tasks as necessary.
-template <class T> T* GetFreeTask(std::vector<AutoPtr<T> >& tasks, size_t taskIdx)
+template <class T> T* GetFreeTask(std::vector<AutoPtr<T> >& tasks, size_t taskIndex)
 {
-    while (tasks.size() <= taskIdx)
+    while (tasks.size() <= taskIndex)
         tasks.push_back(new T());
 
-    return tasks[taskIdx].Get();
+    return tasks[taskIndex].Get();
 }
 
 /// Worker thread subsystem.

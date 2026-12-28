@@ -154,7 +154,7 @@ void Ninja::Init()
 
     // If we're loading, determine
 
-    SetUpdateMode(UPDATE_MAIN_AND_WORKER_POST);
+    SetUpdateMode(UPDATE_MAIN | UPDATE_WORKER_POST);
 }
 
 void Ninja::Update(float deltaTime)

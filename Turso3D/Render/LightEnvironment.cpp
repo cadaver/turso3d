@@ -6,7 +6,9 @@ LightEnvironment::LightEnvironment() :
     ambientColor(DEFAULT_AMBIENT_COLOR),
     fogColor(DEFAULT_FOG_COLOR),
     fogStart(DEFAULT_FOG_START),
-    fogEnd(DEFAULT_FOG_END)
+    fogEnd(DEFAULT_FOG_END),
+    ssao(false),
+    ssaoParameters(DEFAULT_SSAO_PARAMETERS)
 {
 }
 
@@ -22,6 +24,8 @@ void LightEnvironment::Register()
     RegisterRefAttribute("fogColor", &LightEnvironment::FogColor, &LightEnvironment::SetFogColor, DEFAULT_AMBIENT_COLOR);
     RegisterAttribute("fogStart", &LightEnvironment::FogStart, &LightEnvironment::SetFogStart, DEFAULT_FOG_START);
     RegisterAttribute("fogEnd", &LightEnvironment::FogEnd, &LightEnvironment::SetFogEnd, DEFAULT_FOG_END);
+    RegisterAttribute("ssao", &LightEnvironment::SSAO, &LightEnvironment::SetSSAO, false);
+    RegisterRefAttribute("ssaoParameters", &LightEnvironment::SSAOParameters, &LightEnvironment::SetSSAOParameters, DEFAULT_SSAO_PARAMETERS);
 }
 
 void LightEnvironment::SetAmbientColor(const Color& color)
@@ -42,4 +46,14 @@ void LightEnvironment::SetFogStart(float distance)
 void LightEnvironment::SetFogEnd(float distance)
 {
     fogEnd = distance;
+}
+
+void LightEnvironment::SetSSAO(bool enable)
+{
+    ssao = enable;
+}
+
+void LightEnvironment::SetSSAOParameters(const Vector4& parameters)
+{
+    ssaoParameters = parameters;
 }

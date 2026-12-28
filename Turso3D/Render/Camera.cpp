@@ -16,6 +16,8 @@ Camera::Camera() :
     orthoSize(DEFAULT_ORTHOSIZE),
     orthographic(false),
     flipVertical(false),
+    flipCullMode(false),
+    useClipPlane(false),
     viewMask(DEFAULT_VIEWMASK),
     worldTransform(Matrix3x4::IDENTITY),
     nearClip(DEFAULT_NEARCLIP),
@@ -33,6 +35,9 @@ Frustum Camera::WorldFrustum() const
         ret.Define(fov, aspectRatio, zoom, NearClip(), farClip, WorldTransform());
     else
         ret.DefineOrtho(orthoSize, aspectRatio, zoom, NearClip(), farClip, WorldTransform());
+
+    if (useClipPlane)
+        ret.planes[PLANE_NEAR] = clipPlane;
 
     return ret;
 }
@@ -81,7 +86,7 @@ Frustum Camera::ViewSpaceSplitFrustum(float nearClip_, float farClip_) const
     return ret;
 }
 
-Matrix4 Camera::ProjectionMatrix(bool apiSpecific) const
+Matrix4 Camera::ProjectionMatrix(bool apiSpecific, bool includeClipPlane) const
 {
     Matrix4 ret(Matrix4::ZERO);
 
@@ -117,6 +122,27 @@ Matrix4 Camera::ProjectionMatrix(bool apiSpecific) const
         ret.m22 = q;
         ret.m23 = r;
         ret.m33 = 1.0f;
+    }
+
+    if (useClipPlane && includeClipPlane)
+    {
+        // Oblique near plane clipping (Eric Lengyel, "Oblique View Frustum Depth Projection and Clipping".)
+        // Replace the depth row with the view space clip plane, scaled so that the far plane passes through the frustum corner opposite to the clip plane
+        Vector4 plane = clipPlane.Transformed(ViewMatrix()).ToVector4();
+        // The camera must be on the negative side of the plane, otherwise everything would be clipped
+        if (plane.w < 0.0f)
+        {
+            Vector4 corner = ret.Inverse() * Vector4(plane.x >= 0.0f ? 1.0f : -1.0f, plane.y >= 0.0f ? 1.0f : -1.0f, 1.0f, 1.0f);
+            float dot = plane.x * corner.x + plane.y * corner.y + plane.z * corner.z + plane.w * corner.w;
+            if (dot != 0.0f)
+            {
+                float scale = 1.0f / dot;
+                ret.m20 = plane.x * scale;
+                ret.m21 = plane.y * scale;
+                ret.m22 = plane.z * scale;
+                ret.m23 = plane.w * scale;
+            }
+        }
     }
 
     if (flipVertical)

@@ -50,7 +50,7 @@ float FetchDepth(ivec2 texel)
 
 vec3 FetchNormal(ivec2 texel)
 {
-    return normalize(texelFetch(normalTex1, texel, 0).rgb * 2.0 - 1.0);
+    return texelFetch(normalTex1, texel, 0).rgb * 2.0 - 1.0;
 }
 
 float SampleDepth(vec2 uv)
@@ -61,9 +61,9 @@ float SampleDepth(vec2 uv)
 vec3 GetPosition(float depth, vec2 uv)
 {
 #ifndef ORTHOGRAPHIC
-    vec3 pos = vec3((uv - 0.5) * frustumSize.xy, frustumSize.z) * depth;
+    vec3 pos = vec3((uv * 2.0 - 1.0) * frustumSize.xy, frustumSize.z) * depth;
 #else
-    vec3 pos = vec3((uv - 0.5) * frustumSize.xy, frustumSize.z * depth);
+    vec3 pos = vec3((uv * 2.0 - 1.0) * frustumSize.xy, frustumSize.z * depth);
 #endif
     return pos;
 }

@@ -5,6 +5,7 @@
 #include "GLHeaders.h"
 #include "RenderBuffer.h"
 #include "Texture.h"
+#include "../Base/ThreadUtils.h"
 #include "../IO/Log.h"
 
 #include <tracy/Tracy.hpp>
@@ -44,7 +45,6 @@ bool FrameBuffer::Define(RenderBuffer* colorBuffer, RenderBuffer* depthStencilBu
         size = colorBuffer->Size();
         drawBufferId = GL_COLOR_ATTACHMENT0;
         glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colorBuffer->GPUBuffer());
-
     }
     else
         glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, 0);
@@ -235,6 +235,8 @@ void FrameBuffer::FreeGPU()
 {
     if (buffer)
     {
+        assert(IsMainThread());
+
         if (boundDrawBuffer == this || boundReadBuffer == this)
             FrameBuffer::Unbind();
 

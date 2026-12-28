@@ -12,6 +12,7 @@ class DebugRenderer;
 class Pass;
 class Material;
 class Octree;
+class View;
 struct BatchResult;
 struct Geometry;
 struct Ray;
@@ -68,13 +69,15 @@ public:
     const Matrix3x4& WorldTransform() const { return scene->worldTransforms[id]; }
     const BoundingBox& WorldBounds() const { return scene->worldBounds[id]; }
     Octant* GetOctant() const { return octant; }
-    const SmallArray<SourceBatch, 1>& Batches() const { return batches; }
+    SmallArray<SourceBatch, 1>& Batches() { return batches; }
     float MaxDistance() const { return maxDistance; }
     uint16_t ViewLayer() const { return viewLayer; }
     bool CastShadows() const { return drawableBits & DB_CASTSHADOWS; }
     bool IsOccluder() const { return drawableBits & DB_OCCLUDER; }
     /// Return whether was visible in any camera on the current or previous frame.
     bool IsVisible() const;
+    /// Return whether was visible in any camera on the current frame. Valid only after view update.
+    bool IsVisibleThisFrame() const;
 
     /// Move to another octant. Called by Octree.
     void SetOctant(Octant* newOctant);
@@ -98,6 +101,8 @@ public:
     virtual void PrepareShadowRender(uint32_t threadIndex, BatchResult& result, Camera* camera, Camera* shadowCamera);
     /// Add geometry for occlusion buffer rasterization and return number of triangles. Default is no occlusion rendering.
     virtual uint32_t AddOccluderBatches(std::vector<OccluderBatch>& dest) const;
+    /// Return local space bounding box if applicable.
+    virtual const BoundingBox& LocalBounds() const;
     /// Test ray against self and record possible hit. Default tests the world bounding box.
     virtual void Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance) const;
     /// Add debug geometry to be rendered. By default adds the bounding box.

@@ -167,30 +167,11 @@ void AnimatedModel::PrepareRender(uint32_t threadIndex, MainBatchResult& result,
     if (drawableBits & DB_HASLODLEVELS)
         UpdateLod(camera->LodDistance(distance, worldTransform.ScaleFactor()));
 
-    uint32_t currentFrame = Gfx::CurrentFrame();
-    uint32_t allocInProgress = currentFrame << 1;
-    uint32_t allocComplete = (currentFrame << 1) | 1;
-    uint32_t state = inSkinningAlloc.load(std::memory_order_acquire);
+    AllocateSkinMatrices(threadIndex, result, matrixDataSize);
 
-    if (state != allocComplete)
-    {
-        // Set up matrix copy only once per frame. Either main view or a shadow map wins the allocation race
-        if (state != allocInProgress && inSkinningAlloc.compare_exchange_strong(state, allocInProgress, std::memory_order_relaxed))
-        {
-            skinMatrixStart = result.AddSkinMatrices(skinMatrices.Get(), matrixDataSize);
-            inSkinningAlloc.store(allocComplete, std::memory_order_release);
-            CheckUpdateSkinning(threadIndex);
-        }
-        else
-        {
-            while (inSkinningAlloc.load(std::memory_order_acquire) != allocComplete)
-                YieldThread();
-        }
-    }
+    scene->lastVisible[id] = Gfx::CurrentFrame();
 
-    scene->lastVisible[id] = currentFrame;
-
-    bool instanced = (drawableBits & DB_INSTANCED) && BatchResult::InstancedSkinning();
+    bool instanced = (drawableBits & DB_INSTANCED) && PerObjectData::InstancedSkinning();
 
     Batch batch;
     if (instanced)
@@ -250,32 +231,14 @@ void AnimatedModel::PrepareShadowRender(uint32_t threadIndex, BatchResult& resul
     // Max. distance is not checked. Instead small caster culling is done separately by the light
     Vector3 center = scene->worldBounds[id].Center();
 
-    // Note: camera passed in is the main view camera. Main view and shadow maps need to agree on the LOD level to prevent rendering artifacts
+    // Note: camera passed in is the main view camera (also reflection views pass in the main camera instead of their own.)
+    // Main view and shadow maps need to agree on the LOD level to prevent rendering artifacts
     if (drawableBits & DB_HASLODLEVELS)
         UpdateLod(camera->LodDistance((center - camera->WorldPosition()).Length(), WorldTransform().ScaleFactor()));
 
-    uint32_t currentFrame = Gfx::CurrentFrame();
-    uint32_t allocInProgress = currentFrame << 1;
-    uint32_t allocComplete = (currentFrame << 1) | 1;
-    uint32_t state = inSkinningAlloc.load(std::memory_order_acquire);
+    AllocateSkinMatrices(threadIndex, result, matrixDataSize);
 
-    if (state != allocComplete)
-    {
-        // Set up matrix copy only once per frame. Either main view or a shadow map wins the allocation race
-        if (state != allocInProgress && inSkinningAlloc.compare_exchange_strong(state, allocInProgress, std::memory_order_relaxed))
-        {
-            skinMatrixStart = result.AddSkinMatrices(skinMatrices.Get(), matrixDataSize);
-            inSkinningAlloc.store(allocComplete, std::memory_order_release);
-            CheckUpdateSkinning(threadIndex);
-        }
-        else
-        {
-            while (inSkinningAlloc.load(std::memory_order_acquire) != allocComplete)
-                YieldThread();
-        }
-    }
-
-    bool instanced = (drawableBits & DB_INSTANCED) && BatchResult::InstancedSkinning();
+    bool instanced = (drawableBits & DB_INSTANCED) && PerObjectData::InstancedSkinning();
 
     Batch batch;
     batch.programBits = SP_SKINNED;
@@ -381,6 +344,30 @@ void AnimatedModel::UpdateBounds()
 
     scene->worldBounds[id] = tempBounds;
     lastBoundsUpdateFrame = Gfx::CurrentFrame();
+}
+
+void AnimatedModel::AllocateSkinMatrices(uint32_t threadIndex, BatchResult& result, uint16_t matrixDataSize)
+{
+    uint32_t currentFrame = Gfx::CurrentFrame();
+    uint32_t allocInProgress = currentFrame << 1;
+    uint32_t allocComplete = (currentFrame << 1) | 1;
+    uint32_t state = inSkinningAlloc.load(std::memory_order_acquire);
+
+    if (state == allocComplete)
+        return;
+
+    // Set up matrix copy only once per frame. Either main view or a shadow map wins the allocation race
+    if (state != allocInProgress && inSkinningAlloc.compare_exchange_strong(state, allocInProgress, std::memory_order_relaxed))
+    {
+        skinMatrixStart = result.AddSkinMatrices(skinMatrices.Get(), matrixDataSize);
+        inSkinningAlloc.store(allocComplete, std::memory_order_release);
+        CheckUpdateSkinning(threadIndex);
+    }
+    else
+    {
+        while (inSkinningAlloc.load(std::memory_order_acquire) != allocComplete)
+            YieldThread();
+    }
 }
 
 void AnimatedModel::CheckUpdateSkinning(uint32_t threadIndex)

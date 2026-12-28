@@ -239,7 +239,10 @@ bool Texture::Define(TextureType type_, const IntVector3& size_, TextureFormat f
 
     assert(IsMainThread());
 
-    FreeGPU();
+    // If texture type or number of levels changes, destroy and recreate
+    // TODO could also null out the levels that are no longer needed
+    if (type_ != type || numLevels_ < 1 || numLevels_ != numLevels)
+        FreeGPU();
 
     if (!FormatSupported(format_))
     {

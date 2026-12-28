@@ -741,8 +741,6 @@ void Node::MarkDirty()
 {
     Node* node = this;
 
-    // TODO: when not inside a physics simulation applying step, mark physical component dirty
-
     while (node)
     {
         uint64_t dirtyBit = 1ULL << (node->id & NODE_BIT_MASK);

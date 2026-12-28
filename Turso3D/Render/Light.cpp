@@ -6,14 +6,9 @@
 #include "Light.h"
 #include "Octree.h"
 #include "ShadowMap.h"
-#include "../Base/Tasks.h"
 #include "../Gfx/Gfx.h"
 #include "../Gfx/Texture.h"
-#include "../Math/AreaAllocator.h"
-#include "../Math/Polyhedron.h"
 #include "../Scene/Node.h"
-
-#include <tracy/Tracy.hpp>
 
 static const LightType DEFAULT_LIGHTTYPE = LIGHT_POINT;
 static const Color DEFAULT_COLOR = Color(1.0f, 1.0f, 1.0f, 0.5f);
@@ -31,15 +26,7 @@ static const float DEFAULT_SHADOW_DEPTH_BIAS = 4.0f;
 static const float DEFAULT_SHADOW_SLOPESCALE_BIAS = 1.5f;
 static const float PERSPECTIVE_SHADOW_NEARCLIP = 0.02f;
 static const float MIN_SHADOW_RESOLUTION = 0.05f;
-// Margin in texels from the directional light cascade edges where the cascade is not sampled, to keep the shadow filter footprint inside the cascade.
-static const float DIR_SHADOW_UV_MARGIN = 2.0f;
-// Padding in texels added around the area a directional light cascade must cover. Accounts for the UV margin and texel snapping.
-static const float DIR_SHADOW_PADDING = DIR_SHADOW_UV_MARGIN + 1.0f;
 static const Vector4 EMPTY_UV_RECT(1.0f, 1.0f, 0.0f, 0.0f);
-// Margin in world units, plus a ratio of the bounds size, by which visible geometry bounds are inflated before clipping a cascade's frustum with them.
-// Prevents flat geometry (zero thickness bounds) from producing a degenerate or empty clipped volume due to floating point precision.
-static const float DIR_SHADOW_RECEIVER_MARGIN = 0.01f;
-static const float DIR_SHADOW_RECEIVER_MARGIN_RATIO = 0.001f;
 
 static const Quaternion pointLightFaceRotations[] =
 {
@@ -58,38 +45,6 @@ static const char* lightTypeNames[] =
     "spot",
     0
 };
-
-/// %Task for collecting draw calls from shadowcasting drawables.
-struct CollectShadowBatchesTask : public Task
-{
-    void Run(uint32_t threadIndex) override;
-
-    ShadowView* view;
-    Octree* octree;
-};
-
-/// %Task for splitting up directional light shadowcaster processing.
-struct ProcessDirLightCastersTask : public Task
-{
-    void Run(uint32_t threadIndex) override;
-
-    ShadowView* view;
-    Drawable** start;
-    Drawable** end;
-    BatchResult batchResult;
-};
-
-ShadowView::ShadowView() :
-    light(nullptr),
-    mainCamera(nullptr),
-    lastNumDrawables(0),
-    lastRenderFrame(0)
-{
-}
-
-ShadowView::~ShadowView()
-{
-}
 
 Light::Light() :
     lightType(DEFAULT_LIGHTTYPE),
@@ -110,7 +65,8 @@ Light::Light() :
     depthBias(DEFAULT_SHADOW_DEPTH_BIAS),
     slopeScaleBias(DEFAULT_SHADOW_SLOPESCALE_BIAS),
     shadowMap(nullptr),
-    shadowTexture(nullptr)
+    shadowTexture(nullptr),
+    shadowViewsFinalized(false)
 {
     SetDrawableBit(DB_NONUNIFORM_FOCUS, true);
 }
@@ -389,26 +345,35 @@ void Light::PostTransformUpdate(uint32_t threadIndex)
 
 void Light::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& result, Camera* camera)
 {
+    // A zero brightness light does not contribute, so do not set up shadow views either
+    if (brightness < M_EPSILON)
+        return;
+
     const Matrix3x4& worldTransform = WorldTransform();
 
     distance = (worldTransform.Translation() - camera->WorldPosition()).Length();
     if (maxDistance > 0.0f && distance > maxDistance)
         return;
 
-    // If light was invisible the frame before, reset the cached shadow rect (may have been overwritten with something else)
+    result.lights.push_back(this);
+
+    // If light has already been processed this frame, use the existing shadow view result
+    if (scene->lastVisible[id] == Gfx::CurrentFrame())
+        return;
+
+    // If light was invisible the frame before, reset the cached shadow rect, as it may have been rendered over
     if (scene->lastVisible[id] != Gfx::PreviousFrame())
         shadowRect = IntRect::ZERO;
 
-    result.lights.push_back(this);
-
     scene->lastVisible[id] = Gfx::CurrentFrame();
+    shadowViewsFinalized = false;
 
     // Shadowcasting light sets up tasks to query shadowcasters
     if (ShadowStrength() < 1.0f && result.shadowMap)
     {
         shadowMap = result.shadowMap;
         shadowTexture = result.shadowMap->textures[ShadowTextureIndex()];
-        SetupShadowViews(camera, result.lastReceiverBoundsValid ? result.lastReceiverBounds : nullptr);
+        SetupShadowViews(camera, result.lastReceiverBounds);
     }
     else
     {
@@ -426,180 +391,64 @@ void Light::SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiver
     else if (lightType == LIGHT_POINT)
         numViews = MAX_CUBE_FACES;
 
-    Frustum mainCameraFrustum = mainCamera->WorldFrustum();
-
     shadowViews.resize(numViews);
+
+    Frustum mainCameraFrustum = mainCamera->WorldFrustum();
+    Node* node = GetNode();
+    float nearClip = range * PERSPECTIVE_SHADOW_NEARCLIP;
 
     for (size_t i = 0; i < numViews; ++i)
     {
         ShadowView& view = shadowViews[i];
-        Node* node = GetNode();
-
-        view.light = this;
-        view.mainCamera = mainCamera;
-        view.drawables.clear();
-        view.batchResult.Clear();
-        view.render = true;
+        view.Reset(this, mainCamera);
 
         switch (lightType)
         {
         case LIGHT_DIRECTIONAL:
-        {
-            Vector2 cascadeSplits = ShadowCascadeSplits();
-
-            view.splitMinZ = Max(mainCamera->NearClip(), i == 0 ? 0.0f : cascadeSplits.x);
-            view.splitMaxZ = Min(mainCamera->FarClip(), i == 0 ? cascadeSplits.x : cascadeSplits.y);
-            float extrusionDistance = mainCamera->FarClip();
-
-            // Calculate initial position & rotation
-            Quaternion shadowCameraRot = node->WorldRotation();
-            view.shadowCamera.SetWorldTransform(mainCamera->WorldPosition() - extrusionDistance * node->WorldDirection(), shadowCameraRot);
-
-            // Calculate the portion of the main camera's frustum covered by the cascade
-            Frustum splitFrustum = mainCamera->WorldSplitFrustum(view.splitMinZ, view.splitMaxZ);
-            BoundingBox shadowBox;
-            shadowBox.Define(splitFrustum.Transformed(view.shadowCamera.ViewMatrix()));
-
-            // Focus on the visible geometry within this cascade if possible
-            if (lastReceiverBounds)
+            if (!view.SetupDirectional((uint32_t)i, lastReceiverBounds ? &lastReceiverBounds[i] : nullptr, (float)shadowTexture->Height()))
             {
-                const BoundingBox& receiverBounds = lastReceiverBounds[i];
-
-                // If there was no visible geometry in the cascade, skip rendering the view
-                if (!receiverBounds.IsDefined())
-                {
-                    view.render = false;
-                    continue;
-                }
-
-                float margin = DIR_SHADOW_RECEIVER_MARGIN + DIR_SHADOW_RECEIVER_MARGIN_RATIO * receiverBounds.Size().Length();
-                Vector3 marginVec(margin, margin, margin);
-
-                Polyhedron frustumVolume(splitFrustum);
-                frustumVolume.Clip(BoundingBox(receiverBounds.min - marginVec, receiverBounds.max + marginVec));
-
-                // If volume became empty, skip rendering the view
-                if (frustumVolume.Empty())
-                {
-                    view.render = false;
-                    continue;
-                }
-                else
-                {
-                    // Fit the clipped volume inside a bounding box
-                    frustumVolume.Transform(view.shadowCamera.ViewMatrix());
-                    shadowBox.Define(frustumVolume);
-                }
+                view.Invalidate();
+                continue;
             }
-
-            // If shadow camera is far away from the frustum, can bring it closer for better depth precision
-            /// \todo The minimum distance is somewhat arbitrary
-            float minDistance = mainCamera->FarClip() * 0.25f;
-            if (shadowBox.min.z > minDistance)
-            {
-                float move = shadowBox.min.z - minDistance;
-                view.shadowCamera.Translate(shadowCameraRot * Vector3(0.0f, 0.f, move));
-                shadowBox.min.z -= move,
-                    shadowBox.max.z -= move;
-            }
-
-            view.shadowCamera.SetOrthographic(true);
-            view.shadowCamera.SetFarClip(shadowBox.max.z);
-
-            Vector3 center = shadowBox.Center();
-            Vector3 boxSize = shadowBox.Size();
-            Vector2 size;
-            float texels = (float)shadowTexture->Height();
-            if (drawableBits & DB_NONUNIFORM_FOCUS)
-                size = Vector2(DirShadowViewSize(boxSize.x, texels), DirShadowViewSize(boxSize.y, texels));
-            else
-                size.x = size.y = DirShadowViewSize(Max(boxSize.x, boxSize.y), texels);
-
-            view.shadowCamera.SetOrthoSize(size);
-            view.shadowCamera.SetZoom(1.0f);
-
-            // Center shadow camera to the view space bounding box
-            Vector3 adjust(center.x, center.y, 0.0f);
-            view.shadowCamera.Translate(shadowCameraRot * adjust);
-
-            // Snap to whole texels
-            float invSize = 1.0f / texels;
-            Vector3 viewPos(shadowCameraRot.Inverse() * view.shadowCamera.WorldPosition());
-            Vector2 texelSize(size.x * invSize, size.y * invSize);
-            viewPos.x -= fmodf(viewPos.x, texelSize.x);
-            viewPos.y -= fmodf(viewPos.y, texelSize.y);
-            view.shadowCamera.SetWorldTransform(shadowCameraRot * viewPos, shadowCameraRot);
-        }
-        break;
+            break;
 
         case LIGHT_POINT:
-            view.shadowCamera.SetWorldTransform(node->WorldPosition(), pointLightFaceRotations[i]);
-            view.shadowCamera.SetFov(90.0f);
-            view.shadowCamera.SetZoom(1.0f); // Will be corrected later to prevent edge artifacts
-            view.shadowCamera.SetFarClip(Range());
-            view.shadowCamera.SetNearClip(Range() * PERSPECTIVE_SHADOW_NEARCLIP);
-            view.shadowCamera.SetOrthographic(false);
-            view.shadowCamera.SetAspectRatio(1.0f);
+            // Note: point light faces are not checked for being visible in the main frustum, because reflection rendering can require other, non-visible faces
+            view.SetupPerspective(node->WorldPosition(), pointLightFaceRotations[i], 90.0f, range, nearClip);
             break;
 
         case LIGHT_SPOT:
-            view.shadowCamera.SetWorldTransform(node->WorldPosition(), node->WorldRotation());
-            view.shadowCamera.SetFov(fov);
-            view.shadowCamera.SetZoom(1.0f);
-            view.shadowCamera.SetFarClip(Range());
-            view.shadowCamera.SetNearClip(Range() * PERSPECTIVE_SHADOW_NEARCLIP);
-            view.shadowCamera.SetOrthographic(false);
-            view.shadowCamera.SetAspectRatio(1.0f);
+            view.SetupPerspective(node->WorldPosition(), node->WorldRotation(), fov, range, nearClip);
             break;
         }
-
-        // Early check to make sure the shadow camera is within main frustum; otherwise can skip render
-        // On the frame a light comes back into the view, all views must be rendered due to possible stale content
-        if (shadowRect == IntRect::ZERO || mainCameraFrustum.IsInsideFast(view.shadowCamera.WorldFrustum()))
-        {
-            // Shadowcasters are sorted coarsely front-to-back from the light: along the light direction for directional light, otherwise by distance from the light.
-            // For directional light, later translation of the shadow camera does not matter, as it's perpendicular to the direction or a constant offset
-            if (lightType == LIGHT_DIRECTIONAL)
-                view.batchResult.SetSortReference(view.shadowCamera.WorldPosition(), view.shadowCamera.WorldDirection(), true);
-            else
-                view.batchResult.SetSortReference(node->WorldPosition(), Vector3::FORWARD, false);
-        }
-        else
-            view.render = false;
     }
 
-    // Queue shadow batch collection tasks last, when all views have been prepared first
-    size_t taskIdx = 0;
-
+    // Queue shadowcaster collection last, when all views have been prepared. A point light collects all faces in the first face's task
     for (size_t i = 0; i < numViews; ++i)
     {
         if (!shadowViews[i].render)
             continue;
 
-        if (taskIdx >= shadowTasks.size())
-            shadowTasks.push_back(new CollectShadowBatchesTask());
-
-        // Use only 1 task for point light, which always operates on the first face's view, even if that face itself is not rendered. Otherwise task per split
-        CollectShadowBatchesTask* task = GetFreeTask(shadowTasks, taskIdx++);
-        task->view = &shadowViews[lightType == LIGHT_POINT ? 0 : i];
-        task->octree = scene->GetOctree();
-        Tasks::Queue(task);
-
         if (lightType == LIGHT_POINT)
+        {
+            shadowViews[0].QueueCollectShadowCasters();
             break;
+        }
+
+        shadowViews[i].QueueCollectShadowCasters();
     }
 }
 
 void Light::FinalizeShadowViews()
 {
+    shadowViewsFinalized = true;
+
     if (!shadowViews.size())
         return;
 
     IntRect oldShadowRect = shadowRect;
     AllocateShadowRect();
-
-    // Check if render can be optimized away: shadow rect allocation stayed same, shadow matrix stayed same, and neither the light or shadowcasters updated themselves
-    bool lightOrShadowCastersUpdated = false;
+    int size = ActualShadowMapSize();
 
     for (size_t i = 0; i < shadowViews.size(); ++i)
     {
@@ -607,115 +456,41 @@ void Light::FinalizeShadowViews()
         // Directional light cascades are not sampled unless they are finalized below
         view.uvRect = EMPTY_UV_RECT;
 
-        if (!shadowMap)
-            view.render = false;
-
+        // Skip if non-rendering
         if (!view.render)
             continue;
 
         Matrix4 oldShadowMatrix = view.shadowMatrix;
-        int actualShadowMapSize = ActualShadowMapSize();
 
-        switch (lightType)
+        // Directional light cascades are side by side, point light faces in a 3x2 grid
+        IntVector2 topLeft(shadowRect.left, shadowRect.top);
+        if (lightType == LIGHT_DIRECTIONAL)
+            topLeft.x += (int)i * size;
+        else if (lightType == LIGHT_POINT)
         {
-        case LIGHT_DIRECTIONAL:
-            {
-                // If there are no shadowcasters, the cascade does not need to be rendered or sampled.
-                // Force re-render once shadowcasters appear again
-                if (view.drawables.empty())
-                {
-                    view.render = false;
-                    view.lastRenderFrame = 0;
-                    view.lastNumDrawables = 0;
-                    continue;
-                }
+            topLeft.x += (int)(i >> 1) * size;
+            topLeft.y += (int)(i & 1) * size;
+        }
+        view.SetViewport(IntRect(topLeft.x, topLeft.y, topLeft.x + size, topLeft.y + size), shadowTexture);
 
-                IntVector2 topLeft(shadowRect.left, shadowRect.top);
-                if (i & 1)
-                    topLeft.x += actualShadowMapSize;
-                view.viewport = IntRect(topLeft.x, topLeft.y, topLeft.x + actualShadowMapSize, topLeft.y + actualShadowMapSize);
-            
-                // Calculate the UV rect where the cascade is valid for sampling, shrunk by a margin to keep the filter footprint inside the viewport
-                Quaternion shadowCameraRot = view.shadowCamera.WorldRotation();
-
-                float width = (float)shadowTexture->Width();
-                float height = (float)shadowTexture->Height();
-                float marginX = DIR_SHADOW_UV_MARGIN / width;
-                float marginY = DIR_SHADOW_UV_MARGIN / height;
-
-                view.uvRect = Vector4(
-                    (float)view.viewport.left / width + marginX,
-                    (height - (float)view.viewport.bottom) / height + marginY,
-                    (float)view.viewport.right / width - marginX,
-                    (height - (float)view.viewport.top) / height - marginY
-                );
-            }
-            break;
-
-        case LIGHT_POINT:
-            {
-                IntVector2 topLeft(shadowRect.left, shadowRect.top);
-                if (i & 1)
-                    topLeft.y += actualShadowMapSize;
-                topLeft.x += ((uint32_t)i >> 1) * actualShadowMapSize;
-                view.viewport = IntRect(topLeft.x, topLeft.y, topLeft.x + actualShadowMapSize, topLeft.y + actualShadowMapSize);
-
-                // Adjust zoom now when shadow map size known, to counteract virtual cube edge issues
-                view.shadowCamera.SetZoom((float)(actualShadowMapSize - 4) / (float)actualShadowMapSize);
-
-                // All faces share the same shadow parameters. Calculate for each, as the first face may not be rendered
-                view.shadowMatrix = PointShadowMatrix();
-            }
-            break;
-
-        case LIGHT_SPOT:
-            {
-                IntVector2 topLeft(shadowRect.left, shadowRect.top);
-                view.viewport = IntRect(topLeft.x, topLeft.y, topLeft.x + actualShadowMapSize, topLeft.y + actualShadowMapSize);
-            }
-            break;
+        if (lightType == LIGHT_POINT)
+        {
+            // Adjust zoom now when shadow map size known, to counteract virtual cube edge issues
+            view.shadowCamera.SetZoom((float)(size - 4) / (float)size);
+            // All faces share the same shadow parameters. Calculate for each, as the first face may not be rendered
+            view.shadowMatrix = PointShadowMatrix();
         }
 
-        if (lightType != LIGHT_POINT)
-        {
-            float width = (float)shadowTexture->Width();
-            float height = (float)shadowTexture->Height();
-            Vector3 viewOffset((float)view.viewport.left / width, (height - (float)view.viewport.bottom) / height, 0.0f);
-            Vector3 viewScale(0.5f * (float)view.viewport.Width() / width, 0.5f * (float)view.viewport.Height() / height, 1.0f);
-
-            viewOffset.x += viewScale.x;
-            viewOffset.y += viewScale.y;
-            viewOffset.z = 0.5f;
-            viewScale.z = 0.5f;
-
-            Matrix4 texAdjust(Matrix4::IDENTITY);
-            texAdjust.SetTranslation(viewOffset);
-            texAdjust.SetScale(viewScale);
-
-            view.shadowMatrix = texAdjust * view.shadowCamera.ProjectionMatrix() * view.shadowCamera.ViewMatrix();
-        }
-
-        lightOrShadowCastersUpdated = IsFrameNewer(scene->localTransforms[id].lastUpdateFrame, view.lastRenderFrame) || view.lastNumDrawables != (uint32_t)view.drawables.size();
-
-        if (!lightOrShadowCastersUpdated)
-        {
-            for (auto it = view.drawables.begin(); it != view.drawables.end(); ++it)
-            {
-                if (IsFrameNewer(scene->localTransforms[(*it)->Id()].lastUpdateFrame, view.lastRenderFrame))
-                {
-                    lightOrShadowCastersUpdated = true;
-                    break;
-                }
-            }
-        }
-
-        if (!lightOrShadowCastersUpdated && view.shadowMatrix.Equals(oldShadowMatrix, 0.0001f) && shadowRect == oldShadowRect)
-        {
-            // If not going to render, restore the old shadow matrix
-            view.shadowMatrix = oldShadowMatrix;
-            view.render = false;
-        }
+        view.CheckCached(oldShadowMatrix, shadowRect != oldShadowRect);
     }
+}
+
+void Light::DisableShadowViews()
+{
+    shadowViewsFinalized = true;
+
+    for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
+        it->render = false;
 }
 
 void Light::FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const
@@ -759,40 +534,26 @@ void Light::AllocateShadowRect()
     }
 
     // If light already has its preferred shadow rect from the previous frame, try to reallocate it for shadow map caching
-    IntRect oldShadowRect = shadowRect;
-    if (request.x == oldShadowRect.Width() && request.y == oldShadowRect.Height())
-    {
-        if (shadowMap->Reallocate(oldShadowRect))
-            return;
-    }
+    if (request.x == shadowRect.Width() && request.y == shadowRect.Height() && shadowMap->Reallocate(shadowRect))
+        return;
 
     // Else try to allocate new. Render unshadowed if retried allocations fail
     if (!shadowMap->Allocate(shadowRect, request))
     {
-        // Shadow batches still need to be processed due to e.g. skin matrices possibly being setup there and nowhere else
         shadowMap = nullptr;
         shadowTexture = nullptr;
         shadowRect = IntRect::ZERO;
         for (auto it = shadowViews.begin(); it != shadowViews.end(); ++it)
-            it->lastRenderFrame = 0;
+            it->Invalidate();
     }
-}
-
-float Light::DirShadowViewSize(float size, float texels) const
-{
-    // Pad so that the original area stays inside the sampling margin after texel snapping
-    size *= texels / Max(texels - 2.0f * DIR_SHADOW_PADDING, 1.0f);
-    float sqrtQuantize = sqrtf(shadowQuantize);
-    float sqrtSize = ceilf(sqrtf(size) / sqrtQuantize) * sqrtQuantize;
-    return Max(sqrtSize * sqrtSize, shadowMinView);
 }
 
 Matrix4 Light::PointShadowMatrix() const
 {
     int actualShadowMapSize = ActualShadowMapSize();
     Vector2 textureSize((float)shadowTexture->Width(), (float)shadowTexture->Height());
-    float nearClip = Range() * PERSPECTIVE_SHADOW_NEARCLIP;
-    float farClip = Range();
+    float nearClip = range * PERSPECTIVE_SHADOW_NEARCLIP;
+    float farClip = range;
     float q = farClip / (farClip - nearClip);
     float r = -q * nearClip;
 
@@ -812,11 +573,11 @@ int Light::ShadowMapSize() const
 {
     if (!shadowMap)
         return 0;
-    
+
     int textureSize = shadowMap->textures[ShadowTextureIndex()]->Height();
     if (lightType != LIGHT_DIRECTIONAL)
         textureSize = (int)(textureSize * shadowResolution);
-    
+
     return textureSize;
 }
 
@@ -829,278 +590,4 @@ void Light::SetLightTypeAttr(int type)
 int Light::LightTypeAttr() const
 {
     return (int)lightType;
-}
-
-/// Return bitmask of the point light cube faces that a bounding box intersects. Position is relative to the light
-static uint32_t PointLightFaceMask(const Vector3& p, const Vector3& halfExt)
-{
-    // Distances to the 6 diagonal planes (unnormalized) and the box's projected radius on each.
-    float dXY0 = p.x - p.y, dXY1 = p.x + p.y, rXY = halfExt.x + halfExt.y;
-    float dXZ0 = p.x - p.z, dXZ1 = p.x + p.z, rXZ = halfExt.x + halfExt.z;
-    float dYZ0 = p.y - p.z, dYZ1 = p.y + p.z, rYZ = halfExt.y + halfExt.z;
-
-    // "pos" = some part of the box is on the positive side of the plane, "neg" = some part is on the negative side.
-    bool pXY0 = dXY0 > -rXY, nXY0 = dXY0 < rXY, pXY1 = dXY1 > -rXY, nXY1 = dXY1 < rXY;
-    bool pXZ0 = dXZ0 > -rXZ, nXZ0 = dXZ0 < rXZ, pXZ1 = dXZ1 > -rXZ, nXZ1 = dXZ1 < rXZ;
-    bool pYZ0 = dYZ0 > -rYZ, nYZ0 = dYZ0 < rYZ, pYZ1 = dYZ1 > -rYZ, nYZ1 = dYZ1 < rYZ;
-
-    // Axis planes through the light. These are optional but cheap, and they cull
-    // large boxes behind the light that straddle the diagonal planes.
-    bool pX = p.x > -halfExt.x, nX = p.x < halfExt.x;
-    bool pY = p.y > -halfExt.y, nY = p.y < halfExt.y;
-    bool pZ = p.z > -halfExt.z, nZ = p.z < halfExt.z;
-
-    uint32_t mask = 0;
-    if (pX && pXY0 && pXY1 && pXZ0 && pXZ1) mask |= 1;  // Positive X
-    if (nX && nXY0 && nXY1 && nXZ0 && nXZ1) mask |= 2;  // Negative X
-    if (pY && nXY0 && pXY1 && pYZ0 && pYZ1) mask |= 4;  // Positive Y
-    if (nY && pXY0 && nXY1 && nYZ0 && nYZ1) mask |= 8;  // Negative Y
-    if (pZ && nXZ0 && pXZ1 && nYZ0 && pYZ1) mask |= 16; // Positive Z
-    if (nZ && pXZ0 && nXZ1 && pYZ0 && nYZ1) mask |= 32; // Negative Z
-    return mask;
-}
-
-/// Return the larger dimension of a light view space box's projection on a perspective shadow camera's image plane, in tangent units (before division by tan(fov/2)), or infinity if the box is not fully in front of the near plane.
-static float PerspectiveProjectedSize(float zMin, float zMax, float xMin, float xMax, float yMin, float yMax, float nearClip)
-{
-    if (zMin <= nearClip)
-        return M_MAX_FLOAT;
-
-    // The extremes of x/z over a box are found in its corners
-    float invZMin = 1.0f / zMin;
-    float invZMax = 1.0f / zMax;
-    float width = (xMax >= 0.0f ? xMax * invZMin : xMax * invZMax) - (xMin >= 0.0f ? xMin * invZMax : xMin * invZMin);
-    float height = (yMax >= 0.0f ? yMax * invZMin : yMax * invZMax) - (yMin >= 0.0f ? yMin * invZMax : yMin * invZMin);
-    return Max(width, height);
-}
-
-/// Remove point light cube faces from the mask where a bounding box is too small. Position is relative to the light.
-static uint32_t PointLightCullSmallFaces(uint32_t mask, const Vector3& p, const Vector3& halfExt, float minSize, float nearClip)
-{
-    Vector3 lo = p - halfExt;
-    Vector3 hi = p + halfExt;
-
-    if ((mask & 1) && PerspectiveProjectedSize(lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, nearClip) <= minSize)
-        mask &= ~1;
-    if ((mask & 2) && PerspectiveProjectedSize(-hi.x, -lo.x, lo.y, hi.y, lo.z, hi.z, nearClip) <= minSize)
-        mask &= ~2;
-    if ((mask & 4) && PerspectiveProjectedSize(lo.y, hi.y, lo.x, hi.x, lo.z, hi.z, nearClip) <= minSize)
-        mask &= ~4;
-    if ((mask & 8) && PerspectiveProjectedSize(-hi.y, -lo.y, lo.x, hi.x, lo.z, hi.z, nearClip) <= minSize)
-        mask &= ~8;
-    if ((mask & 16) && PerspectiveProjectedSize(lo.z, hi.z, lo.x, hi.x, lo.y, hi.y, nearClip) <= minSize)
-        mask &= ~16;
-    if ((mask & 32) && PerspectiveProjectedSize(-hi.z, -lo.z, lo.x, hi.x, lo.y, hi.y, nearClip) <= minSize)
-        mask &= ~32;
-
-    return mask;
-}
-
-enum ShadowCullMode
-{
-    SHADOWCULL_ORTHO = 0,
-    SHADOWCULL_PERSPECTIVE,
-    SHADOWCULL_CUBE
-};
-
-/// Size test for culling small shadowcasters and octants. Returns true if the box is large enough to render.
-struct ShadowCasterSizeTest
-{
-    bool operator () (const BoundingBox& box) const
-    {
-        Vector3 center = box.Center();
-        Vector3 halfExt = box.HalfSize();
-
-        if (mode == SHADOWCULL_CUBE)
-        {
-            Vector3 p = center - lightPosition;
-            return PointLightCullSmallFaces(PointLightFaceMask(p, halfExt), p, halfExt, minSize, nearClip) != 0;
-        }
-
-        // Light view space half extents of the box
-        const Matrix3x4& m = lightView;
-        float hx = Abs(m.m00) * halfExt.x + Abs(m.m01) * halfExt.y + Abs(m.m02) * halfExt.z;
-        float hy = Abs(m.m10) * halfExt.x + Abs(m.m11) * halfExt.y + Abs(m.m12) * halfExt.z;
-
-        if (mode == SHADOWCULL_ORTHO)
-            return 2.0f * Max(hx, hy) > minSize;
-
-        float hz = Abs(m.m20) * halfExt.x + Abs(m.m21) * halfExt.y + Abs(m.m22) * halfExt.z;
-        Vector3 c = m * center;
-        return PerspectiveProjectedSize(c.z - hz, c.z + hz, c.x - hx, c.x + hx, c.y - hy, c.y + hy, nearClip) > minSize;
-    }
-
-    ShadowCullMode mode;
-    Matrix3x4 lightView;
-    Vector3 lightPosition;
-    // Minimum size in view space units (ortho) or in tangent space units (perspective)
-    float minSize;
-    float nearClip;
-};
-
-/// Set up shadowcaster size test for a shadow view. Use the light's configured shadow map size, as final allocation is not known yet. Return false if culling is disabled
-static bool SetupShadowCasterSizeTest(ShadowCasterSizeTest& test, Light* light, ShadowView* view)
-{
-    float cullSize = light->ShadowCullSize();
-    if (cullSize <= 0.0f)
-        return false;
-
-    float size = (float)light->ShadowMapSize();
-    const Camera& shadowCamera = view->shadowCamera;
-
-    switch (light->GetLightType())
-    {
-    case LIGHT_DIRECTIONAL:
-        test.mode = SHADOWCULL_ORTHO;
-        test.lightView = shadowCamera.ViewMatrix();
-        test.minSize = cullSize * shadowCamera.OrthoSize() / (size * shadowCamera.Zoom());
-        test.nearClip = 0.0f;
-        break;
-
-    case LIGHT_POINT:
-        test.mode = SHADOWCULL_CUBE;
-        test.lightPosition = light->WorldPosition();
-        // Faces use 90 degree FOV and are zoomed out slightly later to counteract cube edge issues
-        test.minSize = cullSize * 2.0f / Max(size - 4.0f, 1.0f);
-        test.nearClip = shadowCamera.NearClip();
-        break;
-
-    case LIGHT_SPOT:
-        test.mode = SHADOWCULL_PERSPECTIVE;
-        test.lightView = shadowCamera.ViewMatrix();
-        test.minSize = cullSize * 2.0f * tanf(shadowCamera.Fov() * M_DEGTORAD * 0.5f) / (size * shadowCamera.Zoom());
-        test.nearClip = shadowCamera.NearClip();
-        break;
-    }
-
-    return true;
-}
-
-void CollectShadowBatchesTask::Run(uint32_t threadIndex)
-{
-    ZoneScopedN("CollectShadowBatchesTask");
-
-    Light* light = view->light;
-    uint16_t viewMask = view->mainCamera->ViewMask();
-    ShadowCasterSizeTest sizeTest;
-    bool cullSmall = SetupShadowCasterSizeTest(sizeTest, light, view);
-
-    switch (light->lightType)
-    {
-    case LIGHT_DIRECTIONAL:
-        {
-            std::vector<Drawable*>& drawables = view->drawables;
-            if (cullSmall)
-                octree->CollectShadowCasters(drawables, octree->Root(), view->shadowCamera.WorldFrustum(), sizeTest, viewMask);
-            else
-                octree->CollectShadowCasters(drawables, octree->Root(), view->shadowCamera.WorldFrustum(), viewMask);
-
-            if (view == &light->shadowViews[1] && drawables.size())
-            {
-                // Process far cascade threaded as it can be assumed to be much larger than the near one
-                size_t numDrawables = drawables.size();
-                size_t drawablesPerTask = Max((size_t)16, numDrawables / Tasks::NumThreads());
-                size_t taskIdx = 0;
-
-                for (size_t start = 0; start < numDrawables; start += drawablesPerTask)
-                {
-                    size_t end = Min(start + drawablesPerTask, numDrawables);
-
-                    ProcessDirLightCastersTask* task = GetFreeTask(light->dirLightCasterTasks, taskIdx++);
-                    task->view = view;
-                    task->start = drawables.data() + start;
-                    task->end = drawables.data() + end;
-                    task->batchResult.Clear();
-                    task->batchResult.SetSortReference(view->batchResult.sortOrigin, view->batchResult.sortDirection, view->batchResult.sortOrthographic);
-                }
-
-                light->pendingDirLightTasks.store(taskIdx);
-                Tasks::Queue(taskIdx, reinterpret_cast<Task**>(light->dirLightCasterTasks.data()));
-
-                while (light->pendingDirLightTasks.load() > 0)
-                    Tasks::CompleteOne();
-
-                for (size_t i = 0; i < taskIdx; ++i)
-                    view->batchResult.Merge(light->dirLightCasterTasks[i]->batchResult);
-            }
-            else
-            {
-                for (auto it = drawables.begin(); it != drawables.end(); ++it)
-                    (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
-            }
-        }
-        break;
-
-    case LIGHT_POINT:
-        {
-            // For a point light, collect all faces in the same task. Use the first view (positive X) to collect the initial drawables via sphere query
-            std::vector<Drawable*>& drawables = view->drawables;
-            if (cullSmall)
-                octree->CollectShadowCasters(drawables, octree->Root(), light->WorldSphere(), sizeTest, viewMask);
-            else
-                octree->CollectShadowCasters(drawables, octree->Root(), light->WorldSphere(), viewMask);
-
-            Scene* scene = light->scene;
-            Vector3 lightPos = light->WorldPosition();
-            std::vector<ShadowView>& views = light->shadowViews;
-
-            // Check which faces each drawable belongs to. Go through in reverse order and remove drawables that don't belong to the first view
-            for (size_t i = drawables.size(); i-- > 0;)
-            {
-                Drawable* drawable = drawables[i];
-                const BoundingBox& box = scene->worldBounds[drawable->Id()];
-
-                Vector3 p = box.Center() - lightPos;
-                Vector3 halfExt = box.HalfSize();
-
-                uint32_t faceMask = PointLightFaceMask(p, halfExt);
-                // Drawable may be too small on some faces only
-                if (cullSmall)
-                    faceMask = PointLightCullSmallFaces(faceMask, p, halfExt, sizeTest.minSize, sizeTest.nearClip);
-
-                // Positive X
-                if ((faceMask & 1) && views[0].render)
-                    drawable->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
-                else
-                    drawables.erase(drawables.begin() + i);
-
-                // Other faces
-                for (uint32_t j = 1; j < MAX_CUBE_FACES; ++j)
-                {
-                    if (faceMask & (1 << j) && views[j].render)
-                    {
-                        views[j].drawables.push_back(drawable);
-                        drawable->PrepareShadowRender(threadIndex, views[j].batchResult, view->mainCamera, &view->shadowCamera);
-                    }
-                }
-            }
-        }
-        break;
-
-    case LIGHT_SPOT:
-        {
-            std::vector<Drawable*>& drawables = view->drawables;
-            if (cullSmall)
-                octree->CollectShadowCasters(drawables, octree->Root(), view->shadowCamera.WorldFrustum(), sizeTest, viewMask);
-            else
-                octree->CollectShadowCasters(drawables, octree->Root(), view->shadowCamera.WorldFrustum(), viewMask);
-
-            for (auto it = drawables.begin(); it != drawables.end(); ++it)
-                (*it)->PrepareShadowRender(threadIndex, view->batchResult, view->mainCamera, &view->shadowCamera);
-        }
-        break;
-    }
-}
-
-
-void ProcessDirLightCastersTask::Run(uint32_t threadIndex)
-{
-    ZoneScopedN("ProcessDirLightCastersTask");
-
-    Light* light = view->light;
-
-    for (Drawable** ptr = start; ptr != end; ++ptr)
-        (*ptr)->PrepareShadowRender(threadIndex, batchResult, view->mainCamera, &view->shadowCamera);
-
-    light->pendingDirLightTasks.fetch_sub(1);
 }

@@ -19,14 +19,14 @@ public:
     ~FrameBuffer();
 
     /// Define from renderbuffers. Either may be null.
-    bool Define(RenderBuffer* colorBuffer, RenderBuffer* depthStencilBuffer);
+    bool Define(RenderBuffer* colorTexture, RenderBuffer* depthStencilBuffer);
     /// Define from 2D textures. Either may be null.
     bool Define(Texture* colorTexture, Texture* depthStencilTexture);
     /// Define from a cube map face and an optional 2D depth texture.
     bool Define(Texture* colorTexture, uint8_t cubeMapFace, Texture* depthStencilTexture);
     /// Define for multiple render targets.
     bool Define(const std::vector<Texture*>& colorTextures, Texture* depthStencilTexture);
-    /// Bind as both draw and read framebuffer.
+    /// Bind as the draw framebuffer.
     void Bind();
     void FreeGPU();
 

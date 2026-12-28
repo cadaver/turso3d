@@ -35,22 +35,23 @@ public:
 
     bool IsInstanced() const { return drawableBits & DB_INSTANCED; }
     Model* GetModel() const;
+    Material* GetMaterial(size_t index) const;
     Model* GetOccluderModel() const;
-
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& dest, Camera* camera) override;
     void PrepareShadowRender(uint32_t threadIndex, BatchResult& dest, Camera* camera, Camera* shadowCamera) override;
     uint32_t AddOccluderBatches(std::vector<OccluderBatch>& dest) const override;
+    const BoundingBox& LocalBounds() const override;
     void Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance) const override;
 
 protected:
     void UpdateLod(float lodDistance);
     void SetModelAttr(const ResourceRef& value);
-    ResourceRef ModelAttr() const;
     void SetMaterialsAttr(const ResourceRefList& value);
-    ResourceRefList MaterialsAttr() const;
     void SetOccluderModelAttr(const ResourceRef& value);
+    ResourceRef ModelAttr() const;
+    ResourceRefList MaterialsAttr() const;
     ResourceRef OccluderModelAttr() const;
 
     RefPtr<Model> model;

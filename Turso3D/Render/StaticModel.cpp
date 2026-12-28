@@ -102,6 +102,11 @@ Model* StaticModel::GetModel() const
     return model;
 }
 
+Material* StaticModel::GetMaterial(size_t index) const
+{
+    return index < batches.Size() ? batches[index].material.Get() : nullptr;
+}
+
 void StaticModel::PostTransformUpdate(uint32_t threadIndex)
 {
     const Matrix3x4& worldTransform = scene->worldTransforms[id];
@@ -180,7 +185,8 @@ void StaticModel::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& res
     // Max. distance is not checked. Instead small caster culling is done separately by the light
     Vector3 center = scene->worldBounds[id].Center();
 
-    // Note: camera passed in is the main view camera. Main view and shadow maps need to agree on the LOD level to prevent rendering artifacts
+    // Note: camera passed in is the main view camera (also reflection views pass in the main camera instead of their own.)
+    // Main view and shadow maps need to agree on the LOD level to prevent rendering artifacts
     if (drawableBits & DB_HASLODLEVELS)
         UpdateLod(camera->LodDistance((center - camera->WorldPosition()).Length(), worldTransform.ScaleFactor()));
 
@@ -262,6 +268,11 @@ uint32_t StaticModel::AddOccluderBatches(std::vector<OccluderBatch>& dest) const
     return numTriangles;
 }
 
+const BoundingBox& StaticModel::LocalBounds() const
+{
+    return model ? model->Bounds() : Drawable::LocalBounds();
+}
+
 void StaticModel::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance_) const
 {
     if (ray.HitDistance(scene->worldBounds[id]) < maxDistance_)
@@ -334,11 +345,6 @@ void StaticModel::SetModelAttr(const ResourceRef& value)
     SetModel(Cache::Load<Model>(value.name));
 }
 
-ResourceRef StaticModel::ModelAttr() const
-{
-    return ResourceRef(Model::TypeIdStatic(), ResourceName(GetModel()));
-}
-
 void StaticModel::SetMaterialsAttr(const ResourceRefList& value)
 {
     for (size_t i = 0; i < value.names.size(); ++i)
@@ -350,9 +356,14 @@ void StaticModel::SetOccluderModelAttr(const ResourceRef& value)
     SetOccluderModel(value.name.length() ? Cache::Load<Model>(value.name) : nullptr);
 }
 
+ResourceRef StaticModel::ModelAttr() const
+{
+    return ResourceRef(Model::TypeIdStatic(), ResourceName(model));
+}
+
 ResourceRef StaticModel::OccluderModelAttr() const
 {
-    return ResourceRef(Model::TypeIdStatic(), ResourceName(GetOccluderModel()));
+    return ResourceRef(Model::TypeIdStatic(), ResourceName(occluderModel));
 }
 
 ResourceRefList StaticModel::MaterialsAttr() const

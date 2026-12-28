@@ -31,9 +31,9 @@ const char* geometryDefines[] =
     nullptr
 };
 
-RefPtr<Material> Material::defaultMaterial;
-std::string Material::globalVSDefines;
-std::string Material::globalFSDefines;
+static RefPtr<Material> defaultMaterial;
+static std::string globalVSDefines;
+static std::string globalFSDefines;
 
 Pass::Pass() :
     parent(nullptr),
@@ -91,17 +91,23 @@ void Pass::SaveJSON(JSONValue& dest) const
         dest["depthWrite"] = false;
 }
 
-void Pass::SetShader(Shader* shader_, const std::string& vsDefines_, const std::string& fsDefines_)
+void Pass::SetShader(Shader* shader_)
 {
     shader = shader_;
+    ResetShaderPrograms();
+}
+
+void Pass::SetShader(Shader* shader_, const std::string& vsDefines_, const std::string& fsDefines_)
+{
+    SetShader(shader_);
+
     vsDefines = vsDefines_;
     fsDefines = fsDefines_;
+    // Add space to allow concatenation of further defines
     if (vsDefines.length())
         vsDefines += " ";
     if (fsDefines.length())
         fsDefines += " ";
-
-    ResetShaderPrograms();
 }
 
 void Pass::SetRenderState(BlendMode blendMode_, CompareMode depthTest_, bool colorWrite_, bool depthWrite_)
@@ -133,9 +139,18 @@ ShaderProgram* Pass::CreateShaderProgram(uint8_t programBits)
     return newShaderProgram;
 }
 
-void Pass::Bind()
+void Pass::Bind(bool flipCullMode)
 {
-    Gfx::SetRenderState(blendMode, parent->GetCullMode(), depthTest, colorWrite, depthWrite);
+    CullMode cullMode = parent->GetCullMode();
+    if (flipCullMode)
+    {
+        if (cullMode == CULL_FRONT)
+            cullMode = CULL_BACK;
+        else if (cullMode == CULL_BACK)
+            cullMode = CULL_FRONT;
+    }
+
+    Gfx::SetRenderState(blendMode, cullMode, depthTest, colorWrite, depthWrite);
 }
 
 Material::Material() :
@@ -313,6 +328,9 @@ RefPtr<Material> Material::Clone()
     ret->uniformNames = uniformNames;
     ret->vsDefines = vsDefines;
     ret->fsDefines = fsDefines;
+
+    // If the original material was never bound, its uniform buffer was never created. In that case ensure the clone material to create & update its buffer
+    ret->uniformsDirty = !ret->uniformBuffer;
 
     return ret;
 }
@@ -492,7 +510,7 @@ void Material::Bind()
         uniformBuffer->Bind(UB_MATERIALDATA);
 }
 
-void Material::CreateOrUpdateUniformBuffer() 
+void Material::CreateOrUpdateUniformBuffer()
 {
     // If is a shared uniform buffer from clone operation, make unique now
     if (!uniformBuffer || uniformBuffer->Refs() > 1)
@@ -555,4 +573,14 @@ Material* Material::DefaultMaterial()
 void Material::FreeDefaultMaterial()
 {
     defaultMaterial.Reset();
+}
+
+const std::string& Material::GlobalVSDefines()
+{
+    return globalVSDefines;
+}
+
+const std::string& Material::GlobalFSDefines()
+{
+    return globalFSDefines;
 }

@@ -13,6 +13,7 @@
 #include "../IO/Log.h"
 #include "../Render/Material.h"
 #include "../Render/Model.h"
+#include "../Render/View.h"
 #include "../UI/UI.h"
 
 #include <SDL3/SDL.h>
@@ -236,6 +237,7 @@ void Uninit()
 
     Material::FreeDefaultMaterial();
     CombinedBuffer::FreeAll();
+    View::FreeTemporaryViews();
 
     quadVertexBuffer.Reset();
 
@@ -337,8 +339,9 @@ void Present()
     if (!currentFrame)
         currentFrame = 1;
 
-    // Upload queued GPU data and ouput any log messages from non-main threads
+    // Upload queued GPU data, reset temporary views and output any log messages from non-main threads
     FlushAllQueuedData();
+    View::ResetTemporaryViews();
     Log::EndFrame();
 }
 

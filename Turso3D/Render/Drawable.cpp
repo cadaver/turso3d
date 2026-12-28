@@ -60,9 +60,14 @@ void Drawable::SetOccluder(bool enable)
 
 bool Drawable::IsVisible() const
 {
-    // Track both current and previous frame for simplicity (before or after view preparation)
+    // Track both current and previous frame for simplicity (before or after view update)
     uint32_t lastVisibleFrame = scene->lastVisible[id];
     return lastVisibleFrame == Gfx::CurrentFrame() || lastVisibleFrame == Gfx::PreviousFrame();
+}
+
+bool Drawable::IsVisibleThisFrame() const
+{
+    return scene->lastVisible[id] == Gfx::CurrentFrame();
 }
 
 void Drawable::SetScene(Scene* scene_, uint32_t id_, uint32_t oldId)
@@ -81,6 +86,12 @@ void Drawable::PrepareShadowRender(uint32_t /*threadIndex*/, BatchResult& /*resu
 uint32_t Drawable::AddOccluderBatches(std::vector<OccluderBatch>& /*dest*/) const
 {
     return 0;
+}
+
+const BoundingBox& Drawable::LocalBounds() const
+{
+    static const BoundingBox emptyBounds;
+    return emptyBounds;
 }
 
 void Drawable::Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance_) const

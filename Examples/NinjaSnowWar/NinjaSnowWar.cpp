@@ -171,6 +171,7 @@ public:
         if (!game.IsPaused())
             scene->PostUpdate(dt);
 
+        // NinjaSnowWar doesn't use the ViewRenderer helper. Render shadow maps first and then the main view directly to backbuffer for max. performance
         view.RenderShadowMaps();
         Gfx::SetFrameBuffer(nullptr);
         Gfx::SetViewport(IntRect(0, 0, Gfx::RenderWidth(), Gfx::RenderHeight()));

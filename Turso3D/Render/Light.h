@@ -2,19 +2,11 @@
 
 #pragma once
 
-#include "Batch.h"
-#include "Camera.h"
 #include "Drawable.h"
-#include "../Base/Tasks.h"
-#include "../Math/AreaAllocator.h"
-#include "../Math/IntRect.h"
+#include "ShadowView.h"
 
-class FrameBuffer;
-class Light;
-class ShaderProgram;
 class Texture;
-struct CollectShadowBatchesTask;
-struct ProcessDirLightCastersTask;
+struct ShadowMap;
 
 static const uint16_t DB_NONUNIFORM_FOCUS = 0x4;
 
@@ -36,35 +28,10 @@ struct LightData
     Matrix4 shadowMatrix;
 };
 
-/// Collected data for shadow rendering.
-struct ShadowView
-{
-    ShadowView();
-    ~ShadowView();
-
-    Light* light;
-    Camera* mainCamera;
-    IntRect viewport;
-    Camera shadowCamera;
-    Matrix4 shadowMatrix;
-    /// Directional light only: rect in shadow texture UV coordinates (min xy, max xy) where the cascade can be sampled. Empty (min > max) if the cascade should not be sampled.
-    Vector4 uvRect;
-    float splitMinZ;
-    float splitMaxZ;
-    uint32_t lastNumDrawables;
-    uint32_t lastRenderFrame;
-    std::vector<Drawable*> drawables;
-    BatchResult batchResult;
-    bool render;
-};
-
 /// %Light drawable, can be a directional, point or spot light and optionally render shadows.
 class Light : public Drawable
 {
     OBJECT(TYPEID_LIGHT, Light);
-
-    friend struct CollectShadowBatchesTask;
-    friend struct ProcessDirLightCastersTask;
 
 public:
     Light();
@@ -149,22 +116,24 @@ public:
     uint32_t ShadowTextureIndex() const;
     /// Return number of shadow views that are visible in main frustum and assumed to render. Will be corrected after FinalizeShadowViews().
     uint32_t NumActiveShadowViews() const;
+    /// Return if the shadow view finalization (either Finalize or Disable) has been completed, to prevent doing it more than once for linked views.
+    bool ShadowViewsFinalized() const { return shadowViewsFinalized; }
 
     void PostTransformUpdate(uint32_t threadIndex) override;
     void PrepareRender(uint32_t threadIndex, MainBatchResult& result, Camera* camera) override;
     void Raycast(std::vector<RaycastResult>& dest, const Ray& ray, float maxDistance) const override;
     void RenderDebug(DebugRenderer* debug) const override;
-    /// Set up shadow cameras for the main camera. Called by View.
-    void SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiverBounds);
     /// Allocate the shadow map rect, finalize shadow matrices and check whether shadow views need to be re-rendered. Called by View.
     void FinalizeShadowViews();
+    /// Mark all shadow views not rendered, for when the light is not used for lighting in the view. Their batch results must still be processed for per-object data. Called by View.
+    void DisableShadowViews();
     /// Fill uniform data for lighting shaders. Position, direction and shadow matrix are transformed to view space, in which lighting is calculated.
     void FillData(LightData& data, const Matrix3x4& viewMatrix, const Matrix3x4& cameraWorldMatrix) const;
 
 private:
+    /// Set up shadow cameras for the main camera and queue shadowcaster collection.
+    void SetupShadowViews(Camera* mainCamera, const BoundingBox* lastReceiverBounds);
     void AllocateShadowRect();
-    /// Return directional light shadow view size along one axis from the size of the area to cover, including padding for texel snapping and filtering, and quantization.
-    float DirShadowViewSize(float size, float texels) const;
     /// Return point light shadow parameters packed in a matrix for shaders. Requires an allocated shadow rect.
     Matrix4 PointShadowMatrix() const;
     void SetLightTypeAttr(int type);
@@ -191,9 +160,6 @@ private:
     ShadowMap* shadowMap;
     Texture* shadowTexture;
     IntRect shadowRect;
-    std::atomic<size_t> pendingDirLightTasks;
-
     std::vector<ShadowView> shadowViews;
-    std::vector<AutoPtr<CollectShadowBatchesTask> > shadowTasks;
-    std::vector<AutoPtr<ProcessDirLightCastersTask> > dirLightCasterTasks;
+    bool shadowViewsFinalized;
 };

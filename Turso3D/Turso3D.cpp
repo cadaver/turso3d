@@ -22,6 +22,7 @@
 #include "Render/Model.h"
 #include "Render/Octree.h"
 #include "Render/ParticleEmitter.h"
+#include "Render/PlanarReflection.h"
 #include "Resource/Image.h"
 #include "Resource/JSONFile.h"
 #include "Scene/Logic.h"
@@ -50,6 +51,7 @@ void RegisterObjects()
     AnimatedModel::Register();
     Light::Register();
     BillboardSet::Register();
+    PlanarReflection::Register();
 
     RigidBody::Register();
 

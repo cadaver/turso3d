@@ -47,9 +47,10 @@ const uint32_t TYPEID_RIGIDBODY = 0x40;
 // Logic components
 const uint32_t TYPEID_LOGIC = 0x60;
 const uint32_t TYPEID_PARTICLEEMITTER = 0x61;
+const uint32_t TYPEID_PLANARREFLECTION = 0x62;
 
 // First free user logic component type
-const uint32_t TYPEID_APP_LOGIC = 0x62;
+const uint32_t TYPEID_APP_LOGIC = 0x63;
 
 /// Base class for objects which can be instantiated by type from fixed-size block allocators.
 class Object
