@@ -23,24 +23,24 @@ struct ShadowMap;
 struct StaticBatchGroup
 {
     StaticBatchGroup() :
-        minDistance(M_MAX_FLOAT)
+        sumDistance(0.0f)
     {
     }
 
     std::vector<const Matrix3x4*> matrices;
-    float minDistance;
+    float sumDistance;
 };
 
 /// Collection of skin matrix start indices for instanced skinned rendering.
 struct SkinnedBatchGroup
 {
     SkinnedBatchGroup() :
-        minDistance(M_MAX_FLOAT)
+        sumDistance(0.0f)
     {
     }
 
     std::vector<uint32_t> skinStarts;
-    float minDistance;
+    float sumDistance;
 };
 
 typedef std::pair<Pass*, Geometry*> BatchGroupKey;
@@ -162,7 +162,7 @@ struct BatchResult
     void AddStaticGroupBatch(StaticBatchGroup& dest, const Matrix3x4* transform, float scaledDistance)
     {
         dest.matrices.push_back(transform);
-        dest.minDistance = Min(dest.minDistance, scaledDistance);
+        dest.sumDistance += scaledDistance;
         ++totalGroupMatrices;
     }
 
@@ -182,7 +182,7 @@ struct BatchResult
     void AddSkinnedGroupBatch(SkinnedBatchGroup& dest, uint32_t skinStart, float scaledDistance)
     {
         dest.skinStarts.push_back(skinStart);
-        dest.minDistance = Min(dest.minDistance, scaledDistance);
+        dest.sumDistance += scaledDistance;
         ++totalSkinInstances;
     }
 

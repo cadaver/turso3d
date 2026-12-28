@@ -88,7 +88,7 @@ template <class Group, class Item> static void ClearGroups(std::unordered_map<Ba
         else
         {
             (it->second.*items).clear();
-            it->second.minDistance = M_MAX_FLOAT;
+            it->second.sumDistance = 0.0f;
             ++it;
         }
     }
@@ -100,7 +100,7 @@ template <class Group, class Item> static void MergeGroups(std::unordered_map<Ba
     {
         Group& destGroup = dest[it->first];
         (destGroup.*items).insert((destGroup.*items).end(), (it->second.*items).begin(), (it->second.*items).end());
-        destGroup.minDistance = Min(destGroup.minDistance, it->second.minDistance);
+        destGroup.sumDistance += it->second.sumDistance;
     }
 }
 
@@ -120,7 +120,7 @@ template <class Group, class Item, class AddSource> static void CreateGroupBatch
         groupBatch.programBits = programBits;
         groupBatch.instanceCount = (uint32_t)groupItems.size();
         groupBatch.instanceStart = allocate(groupBatch.instanceCount);
-        groupBatch.CalculateSortKey(groupBatch.pass->Parent()->SortGroup(), it->second.minDistance);
+        groupBatch.CalculateSortKey(groupBatch.pass->Parent()->SortGroup(), it->second.sumDistance / (float)groupItems.size());
 
         dest.push_back(groupBatch);
         addSource(groupItems.data(), groupBatch.instanceStart, groupBatch.instanceCount);
@@ -154,7 +154,7 @@ template <class Group, class Item, class AddSource> static void CreateCombinedGr
                 groupBatch.geometry = gIt->first.second;
                 groupBatch.programBits = programBits;
                 groupBatch.instanceCount = (uint32_t)groupItems.size();
-                groupBatch.distance = gIt->second.minDistance;
+                groupBatch.distance = gIt->second.sumDistance / (float)groupItems.size();
 
                 destIdx[gIt->first] = dest.size();
                 dest.push_back(groupBatch);
@@ -163,7 +163,7 @@ template <class Group, class Item, class AddSource> static void CreateCombinedGr
             {
                 Batch& groupBatch = dest[dIt->second];
                 groupBatch.instanceCount += (uint32_t)groupItems.size();
-                groupBatch.distance = Min(groupBatch.distance, gIt->second.minDistance);
+                groupBatch.distance = (groupBatch.distance + gIt->second.sumDistance / (float)groupItems.size()) * 0.5f;
             }
         }
     }
