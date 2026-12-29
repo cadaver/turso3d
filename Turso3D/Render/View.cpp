@@ -160,7 +160,7 @@ void View::ResetLastBounds()
     lastReceiverBoundsValid = false;
 }
 
-void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_, bool collectOccluded_, const IntRect& scissorRect_)
+void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_, bool collectOccluded_, const IntRect& scissorRect_, const Frustum* customFrustum)
 {
     ZoneScoped;
 
@@ -223,7 +223,7 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     if (!scene || !camera)
         return;
 
-    frustum = camera->WorldFrustum();
+    frustum = customFrustum ? *customFrustum : camera->WorldFrustum();
     viewMask = camera->ViewMask();
 
     // Linked views should not reset the shadowmap, but rather add to it.
@@ -401,7 +401,7 @@ std::string View::CombinedStatsString() const
     return ret;
 }
 
-View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissorRect_)
+View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissorRect_, const Frustum* customFrustum)
 {
     View* view = GetTemporaryView();
  
@@ -409,7 +409,7 @@ View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& 
     view->lodCamera = camera;
     view->isLinked = true;
     linkedViews.push_back({view, dest});
-    view->Update(scene, viewCamera, shadowMap, nullptr, false, scissorRect_);
+    view->Update(scene, viewCamera, shadowMap, nullptr, false, scissorRect_, customFrustum);
 
     return view;
 }

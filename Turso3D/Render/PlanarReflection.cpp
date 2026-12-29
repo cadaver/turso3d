@@ -159,11 +159,33 @@ void PlanarReflection::PostViewUpdate(View* view)
     reflectionCamera.SetClipPlane(worldReflectionPlane);
 
     // Calculate scissor rect for the reflection render in case it does not fill the entire screen
-    std::pair<Vector2, Vector2> projected = drawable->WorldBounds().Transformed(viewCamera->ViewMatrix()).Projected(viewCamera->ProjectionMatrix());
-    IntRect scissorRect(projected, renderSize);
+    Vector4 projectedBounds = drawable->WorldBounds().Transformed(viewCamera->ViewMatrix()).Projected(viewCamera->ProjectionMatrix(false));
+    projectedBounds.x = Clamp(projectedBounds.x, -1.0f, 1.0f);
+    projectedBounds.y = Clamp(projectedBounds.y, -1.0f, 1.0f);
+    projectedBounds.z = Clamp(projectedBounds.z, -1.0f, 1.0f);
+    projectedBounds.w = Clamp(projectedBounds.w, -1.0f, 1.0f);
+    IntRect scissorRect(projectedBounds, renderSize);
+
+    // Calculate reduced frustum from the scissor rect for the reflection view
+    Frustum scissorFrustum = reflectionCamera.WorldFrustum();
+    Matrix4 inverseViewProj = (viewCamera->ProjectionMatrix(false) * reflectionCamera.ViewMatrix()).Inverse();
+    Vector3 vertices[8];
+    vertices[0] = inverseViewProj * Vector3(projectedBounds.z, projectedBounds.w, 0.0f);
+    vertices[1] = inverseViewProj * Vector3(projectedBounds.z, projectedBounds.y, 0.0f);
+    vertices[2] = inverseViewProj * Vector3(projectedBounds.x, projectedBounds.y, 0.0f);
+    vertices[3] = inverseViewProj * Vector3(projectedBounds.x, projectedBounds.w, 0.0f);
+    vertices[4] = inverseViewProj * Vector3(projectedBounds.z, projectedBounds.w, 1.0f);
+    vertices[5] = inverseViewProj * Vector3(projectedBounds.z, projectedBounds.y, 1.0f);
+    vertices[6] = inverseViewProj * Vector3(projectedBounds.x, projectedBounds.y, 1.0f);
+    vertices[7] = inverseViewProj * Vector3(projectedBounds.x, projectedBounds.w, 1.0f);
+    // Leave the near and far planes alone
+    scissorFrustum.planes[PLANE_LEFT].Define(vertices[6], vertices[7], vertices[3]);
+    scissorFrustum.planes[PLANE_RIGHT].Define(vertices[4], vertices[5], vertices[1]);
+    scissorFrustum.planes[PLANE_UP].Define(vertices[7], vertices[4], vertices[0]);
+    scissorFrustum.planes[PLANE_DOWN].Define(vertices[1], vertices[5], vertices[6]);
 
     // Add and update the reflection view
-    view->AddLinkedView(&reflectionCamera, &viewFbo, scissorRect);
+    view->AddLinkedView(&reflectionCamera, &viewFbo, scissorRect, &scissorFrustum);
 }
 
 void PlanarReflection::FreeGPU()

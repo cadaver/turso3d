@@ -4,9 +4,7 @@
 
 #include "IntVector2.h"
 
-#include <utility>
-
-struct Vector2;
+struct Vector4;
 
 /// Two-dimensional integer rectangle for e.g. viewport definitions.
 struct IntRect
@@ -37,7 +35,8 @@ struct IntRect
     {
     }
     
-    IntRect(const std::pair<Vector2, Vector2>& projected, const IntVector2& screenSize);
+    /// Construct a scissor rect from a bounding box projected into NDC space (min and max 2D vectors.)
+    IntRect(const Vector4& projected, const IntVector2& screenSize);
 
     IntRect(const std::string& str)
     {

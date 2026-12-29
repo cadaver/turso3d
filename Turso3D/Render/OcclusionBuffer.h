@@ -8,7 +8,6 @@
 #include "../Math/IntRect.h"
 #include "../Math/IntVector2.h"
 #include "../Math/Matrix4.h"
-#include "../Math/Vector4.h"
 
 #include <atomic>
 #include <set>

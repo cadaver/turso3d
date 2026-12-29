@@ -132,7 +132,7 @@ BoundingBox BoundingBox::Transformed(const Matrix3x4& transform) const
     return BoundingBox(newCenter - newEdge, newCenter + newEdge);
 }
 
-std::pair<Vector2, Vector2> BoundingBox::Projected(const Matrix4& projection) const
+Vector4 BoundingBox::Projected(const Matrix4& projection) const
 {
     Vector3 projMin = min;
     Vector3 projMax = max;
@@ -151,17 +151,15 @@ std::pair<Vector2, Vector2> BoundingBox::Projected(const Matrix4& projection) co
     vertices[6] = Vector3(projMin.x, projMax.y, projMax.z);
     vertices[7] = projMax;
 
-    std::pair<Vector2, Vector2> ret;
-    ret.first = Vector2(M_MAX_FLOAT, M_MAX_FLOAT);
-    ret.second = Vector2(-M_MAX_FLOAT, -M_MAX_FLOAT);
+    Vector4 ret(M_MAX_FLOAT, M_MAX_FLOAT, -M_MAX_FLOAT, -M_MAX_FLOAT);
 
     for (const auto& vertex : vertices)
     {
         Vector3 projected = projection * vertex;
-        ret.first.x = Min(ret.first.x, projected.x);
-        ret.first.y = Min(ret.first.y, projected.y);
-        ret.second.x = Max(ret.second.x, projected.x);
-        ret.second.y = Max(ret.second.y, projected.y);
+        ret.x = Min(ret.x, projected.x);
+        ret.y = Min(ret.y, projected.y);
+        ret.z = Max(ret.z, projected.x);
+        ret.w = Max(ret.w, projected.y);
     }
 
     return ret;

@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "Vector3.h"
+#include "Vector4.h"
 
 struct Frustum;
 struct Matrix3;
@@ -217,8 +217,8 @@ struct BoundingBox
     BoundingBox Transformed(const Matrix3& transform) const;
     BoundingBox Transformed(const Matrix3x4& transform) const;
 
-    /// Return min and max of the box projected onto an axis.
-    std::pair<float, float> Projected(const Vector3& axis) const
+    /// Return min (x) and max (y) of the box projected onto an axis.
+    Vector2 Projected(const Vector3& axis) const
     {
         Vector3 center = Center();
         Vector3 edge = max - center;
@@ -226,11 +226,11 @@ struct BoundingBox
         float centerProj = axis.DotProduct(center);
         float edgeProj = Abs(axis.Abs().DotProduct(edge));
 
-        return std::make_pair(centerProj - edgeProj, centerProj + edgeProj);
+        return Vector2(centerProj - edgeProj, centerProj + edgeProj);
     }
     
-    /// Return min and max 2D coordinates after projection transform.
-    std::pair<Vector2, Vector2> Projected(const Matrix4& projection) const;
+    /// Return min (xy) and max (zw) 2D coordinates of the box after projection transform.
+    Vector4 Projected(const Matrix4& projection) const;
 
     std::string ToString() const;
 };
