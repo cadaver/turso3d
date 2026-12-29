@@ -158,8 +158,12 @@ void PlanarReflection::PostViewUpdate(View* view)
     // Clip everything behind the mirror plane
     reflectionCamera.SetClipPlane(worldReflectionPlane);
 
+    // Calculate scissor rect for the reflection render in case it does not fill the entire screen
+    std::pair<Vector2, Vector2> projected = drawable->WorldBounds().Transformed(viewCamera->ViewMatrix()).Projected(viewCamera->ProjectionMatrix());
+    IntRect scissorRect(projected, renderSize);
+
     // Add and update the reflection view
-    view->AddLinkedView(&reflectionCamera, &viewFbo);
+    view->AddLinkedView(&reflectionCamera, &viewFbo, scissorRect);
 }
 
 void PlanarReflection::FreeGPU()

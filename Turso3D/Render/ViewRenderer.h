@@ -11,7 +11,7 @@ class ShaderProgram;
 class Texture;
 class View;
 
-enum ViewRendererSSAOMode
+enum SSAOShaderMode
 {
     SSAO_PERSPECTIVE = 0,
     SSAO_ORTHOGRAPHIC,

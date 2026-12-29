@@ -5,6 +5,7 @@
 #include "Batch.h"
 #include "LightClusters.h"
 #include "../Math/Frustum.h"
+#include "../Math/IntRect.h"
 
 #include <atomic>
 
@@ -69,8 +70,8 @@ public:
 
     /// Reset view for new scene to prevent incorrect directional light shadow focusing for 1 frame.
     void ResetLastBounds();
-    /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer, and whether to collect bounding boxes rejected by occlusion. Updates the scene's octree first.
-    void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr, bool collectOccluded = false);
+    /// Prepare an updated scene for rendering with the specified camera. Optionally supply a shadow map and a software occlusion buffer, whether to collect bounding boxes rejected by occlusion, and whether to constrain the view by a scissor rect. Updates the scene's octree first.
+    void Update(Scene* scene, Camera* camera, ShadowMap* shadowMap = nullptr, OcclusionBuffer* occlusionBuffer = nullptr, bool collectOccluded = false, const IntRect& scissorRect = IntRect::ZERO);
     /// Upload per-object data and render shadowcasters. Shadow views that have stayed static from last frame are skipped. Re-bind your main framebuffer afterward.
     void RenderShadowMaps(float depthBiasMul = 1.0f, float slopeScaleBiasMul = 1.0f);
     /// Render linked temporary views. Shadowcasters should be rendered first. Re-bind your main framebuffer afterward.
@@ -96,7 +97,7 @@ public:
     std::string CombinedStatsString() const;
 
     /// Add a temporary view linked to this view and update it immediately. It will inherit the shadowmap, and will be rendered to the specified framebuffer dring RenderLinkedViews(). Used for e.g. reflections.
-    View* AddLinkedView(Camera* viewCamera, FrameBuffer* dest);
+    View* AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissorRect = IntRect::ZERO);
     /// Get a non-linked temporary view for rendering.
     static View* GetTemporaryView();
     /// Reset temporary views for the next frame. Called by Gfx::Present().
@@ -129,6 +130,7 @@ private:
     ShadowMap* shadowMap;
     OcclusionBuffer* occlusionBuffer;
     Frustum frustum;
+    IntRect scissorRect;
     uint16_t viewMask;
     bool isLinked;
 

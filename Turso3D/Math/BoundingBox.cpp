@@ -132,6 +132,41 @@ BoundingBox BoundingBox::Transformed(const Matrix3x4& transform) const
     return BoundingBox(newCenter - newEdge, newCenter + newEdge);
 }
 
+std::pair<Vector2, Vector2> BoundingBox::Projected(const Matrix4& projection) const
+{
+    Vector3 projMin = min;
+    Vector3 projMax = max;
+    if (projMin.z < M_EPSILON)
+        projMin.z = M_EPSILON;
+    if (projMax.z < M_EPSILON)
+        projMax.z = M_EPSILON;
+
+    Vector3 vertices[8];
+    vertices[0] = projMin;
+    vertices[1] = Vector3(projMax.x, projMin.y, projMin.z);
+    vertices[2] = Vector3(projMin.x, projMax.y, projMin.z);
+    vertices[3] = Vector3(projMax.x, projMax.y, projMin.z);
+    vertices[4] = Vector3(projMin.x, projMin.y, projMax.z);
+    vertices[5] = Vector3(projMax.x, projMin.y, projMax.z);
+    vertices[6] = Vector3(projMin.x, projMax.y, projMax.z);
+    vertices[7] = projMax;
+
+    std::pair<Vector2, Vector2> ret;
+    ret.first = Vector2(M_MAX_FLOAT, M_MAX_FLOAT);
+    ret.second = Vector2(-M_MAX_FLOAT, -M_MAX_FLOAT);
+
+    for (const auto& vertex : vertices)
+    {
+        Vector3 projected = projection * vertex;
+        ret.first.x = Min(ret.first.x, projected.x);
+        ret.first.y = Min(ret.first.y, projected.y);
+        ret.second.x = Max(ret.second.x, projected.x);
+        ret.second.y = Max(ret.second.y, projected.y);
+    }
+
+    return ret;
+}
+
 Intersection BoundingBox::IsInside(const Sphere& sphere) const
 {
     float distSquared = 0;

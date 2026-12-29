@@ -229,5 +229,8 @@ struct BoundingBox
         return std::make_pair(centerProj - edgeProj, centerProj + edgeProj);
     }
     
+    /// Return min and max 2D coordinates after projection transform.
+    std::pair<Vector2, Vector2> Projected(const Matrix4& projection) const;
+
     std::string ToString() const;
 };

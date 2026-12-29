@@ -160,7 +160,7 @@ void View::ResetLastBounds()
     lastReceiverBoundsValid = false;
 }
 
-void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_, bool collectOccluded_)
+void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, OcclusionBuffer* occlusionBuffer_, bool collectOccluded_, const IntRect& scissorRect_)
 {
     ZoneScoped;
 
@@ -181,6 +181,7 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     shadowMap = shadowMap_ && shadowMap_->IsInitialized() ? shadowMap_ : nullptr;
     occlusionBuffer = occlusionBuffer_;
     collectOccluded = collectOccluded_;
+    scissorRect = scissorRect_;
 
     // Calculate the directional light cascade clip bounds for this frame's visible geometry bounds. The directional light is not known yet, so use the last frame's cascade splits
     BoundingBox cascadeClipBounds[2];
@@ -338,12 +339,22 @@ void View::RenderOpaque()
 
     assert(IsMainThread());
 
-    Gfx::Clear(true, true, Gfx::Viewport(), scene ? scene->GetLightEnvironment()->FogColor() : DEFAULT_FOG_COLOR);
+    bool useScissor = scissorRect != IntRect::ZERO;
+    Gfx::Clear(true, true, useScissor ? scissorRect : Gfx::Viewport(), scene ? scene->GetLightEnvironment()->FogColor() : DEFAULT_FOG_COLOR);
+    
     PerObjectData::Upload();
     lightClusters.Upload();
     UpdatePerViewUniforms(camera, true);
     BindLightBuffers();
-    RenderBatches(finalOpaqueBatches, stats.opaqueBatches, stats.opaqueTriangles);
+
+    if (useScissor)
+    {
+        Gfx::SetScissor(scissorRect);
+        RenderBatches(finalOpaqueBatches, stats.opaqueBatches, stats.opaqueTriangles);
+        Gfx::SetScissor(IntRect::ZERO);
+    }
+    else
+        RenderBatches(finalOpaqueBatches, stats.opaqueBatches, stats.opaqueTriangles);
 }
 
 void View::RenderAlpha()
@@ -352,9 +363,19 @@ void View::RenderAlpha()
 
     assert(IsMainThread());
 
+    bool useScissor = scissorRect != IntRect::ZERO;
+    
     UpdatePerViewUniforms(camera, true);
     BindLightBuffers();
-    RenderBatches(finalAlphaBatches, stats.alphaBatches, stats.alphaTriangles);
+
+    if (useScissor)
+    {
+        Gfx::SetScissor(scissorRect);
+        RenderBatches(finalAlphaBatches, stats.alphaBatches, stats.alphaTriangles);
+        Gfx::SetScissor(IntRect::ZERO);
+    }
+    else
+        RenderBatches(finalAlphaBatches, stats.alphaBatches, stats.alphaTriangles);
 }
 
 std::vector<const BoundingBox*> View::OccludedBounds() const
@@ -380,15 +401,15 @@ std::string View::CombinedStatsString() const
     return ret;
 }
 
-View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest)
+View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissorRect_)
 {
     View* view = GetTemporaryView();
  
-    // Use the main view camera for PrepareRender() so that drawables agree on LOD in the linked view processing
+    // Use the this view's camera so that drawables agree on LOD during linked view preparation
     view->lodCamera = camera;
     view->isLinked = true;
     linkedViews.push_back({view, dest});
-    view->Update(scene, viewCamera, shadowMap);
+    view->Update(scene, viewCamera, shadowMap, nullptr, false, scissorRect_);
 
     return view;
 }

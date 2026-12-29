@@ -4,6 +4,10 @@
 
 #include "IntVector2.h"
 
+#include <utility>
+
+struct Vector2;
+
 /// Two-dimensional integer rectangle for e.g. viewport definitions.
 struct IntRect
 {
@@ -32,6 +36,8 @@ struct IntRect
         bottom(data[3])
     {
     }
+    
+    IntRect(const std::pair<Vector2, Vector2>& projected, const IntVector2& screenSize);
 
     IntRect(const std::string& str)
     {

@@ -58,7 +58,7 @@ void ViewRenderer::Render(FrameBuffer* dest, View* view, DebugRenderer* debug, u
     IntVector2 halfSize(size.x / 2, size.y / 2);
 
     bool ssao = lightEnvironment->SSAO();
-    ViewRendererSSAOMode ssaoMode = camera->IsOrthographic() ? SSAO_ORTHOGRAPHIC : SSAO_PERSPECTIVE;
+    SSAOShaderMode ssaoMode = camera->IsOrthographic() ? SSAO_ORTHOGRAPHIC : SSAO_PERSPECTIVE;
     ShaderProgram* ssaoProgram = ssaoPrograms[ssaoMode];
     ShaderProgram* ssaoBlurProgram = ssaoBlurPrograms[ssaoMode];
     if (ssao && (!ssaoProgram || !ssaoBlurProgram))
