@@ -18,6 +18,7 @@ PlanarReflection::PlanarReflection() :
     geometryIndex(DEFAULT_REFLECTION_GEOMETRY),
     renderSize(DEFAULT_REFLECTION_RENDER_SIZE),
     farClip(0.0f), // Use main camera far clip by default
+    viewMask(DEFAULT_VIEWMASK),
     invisibleFrames(0)
 {
 }
@@ -147,20 +148,13 @@ void PlanarReflection::PostViewUpdate(View* view)
     if (worldReflectionPlane.Distance(viewCamera->WorldPosition()) <= 0.0f)
         return;
 
-    reflectionCamera.SetWorldTransform(worldReflectionPlane.ReflectionMatrix() * viewCamera->WorldTransform());
     // Use the view camera's projection, as the mirror shader samples the reflection texture with the view's screen space coordinates.
     // The reflection reverses triangle winding, so invert the cull mode
-    reflectionCamera.SetFlipVertical(viewCamera->FlipVertical());
+    reflectionCamera.CopyFrom(viewCamera);
+    reflectionCamera.SetWorldTransform(worldReflectionPlane.ReflectionMatrix() * viewCamera->WorldTransform());
     reflectionCamera.SetFlipCullMode(!viewCamera->FlipCullMode());
-    reflectionCamera.SetOrthographic(viewCamera->IsOrthographic());
-    reflectionCamera.SetNearClip(viewCamera->NearClip());
     reflectionCamera.SetFarClip(farClip != 0.0f ? farClip : viewCamera->FarClip());
-    reflectionCamera.SetFov(viewCamera->Fov());
-    reflectionCamera.SetOrthoSize(viewCamera->OrthoSize());
-    reflectionCamera.SetAspectRatio(viewCamera->AspectRatio());
-    reflectionCamera.SetZoom(viewCamera->Zoom());
-    reflectionCamera.SetLodBias(viewCamera->LodBias());
-    reflectionCamera.SetViewMask(viewCamera->ViewMask());
+    reflectionCamera.SetViewMask(viewMask);
     // Clip everything behind the mirror plane
     reflectionCamera.SetClipPlane(worldReflectionPlane);
 

@@ -35,7 +35,7 @@ public:
     /// Set the reflection local axis. Default forward.
     void SetReflectionAxis(const Vector3& axis);
     /// Set bitmask of view layers to render. Drawables are rendered if their view layer bits intersect the mask. Default is all layers.
-    void SetViewMask(uint16_t mask) { reflectionCamera.SetViewMask(mask); }
+    void SetViewMask(uint16_t mask) { viewMask = mask; }
     /// Set the far clip of the reflection camera for optimization. Default 0 uses the main camera's far clip.
     void SetFarClip(float farClip);
 
@@ -43,7 +43,7 @@ public:
     size_t GeometryIndex() const { return geometryIndex; }
     const IntVector2& RenderSize() const { return renderSize; }
     const Vector3& ReflectionAxis() const { return reflectionAxis; }
-    uint16_t ViewMask() const { return reflectionCamera.ViewMask(); }
+    uint16_t ViewMask() const { return viewMask; }
     float FarClip() const { return farClip; }
 
     void Init() override;
@@ -60,6 +60,8 @@ protected:
     IntVector2 renderSize;
     Vector3 reflectionAxis;
     float farClip;
+    uint16_t viewMask;
+    uint16_t invisibleFrames;
 
     RefPtr<Material> reflectionMaterial;
     RefPtr<Material> originalMaterial;
@@ -67,5 +69,4 @@ protected:
     RefPtr<Texture> depthTexture;
     FrameBuffer viewFbo;
     Camera reflectionCamera;
-    uint32_t invisibleFrames;
 };

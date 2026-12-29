@@ -19,20 +19,19 @@ public:
 
     void SetWorldTransform(const Vector3& position, const Quaternion& rotation) { worldTransform.SetTransform(position, rotation, Vector3::ONE); }
     void SetWorldTransform(const Matrix3x4& worldTransform_) { worldTransform = worldTransform_; }
+    /// Set perspective mode with the vertical field of view in degrees.
+    void SetPerspective(float degrees) { orthographic = false; fov = Clamp(degrees, 0.0f, 180.0f); }
+    /// Set orthographic mode with vertical view size in world units and as aspect ratio to 1.
+    void SetOrthographic(float size) { orthographic = true; orthoSize = size; aspectRatio = 1.0f; }
+    /// Set orthographic mode with view width and height in world units.
+    void SetOrthographic(const Vector2& size) { orthographic = true; orthoSize = size.y; aspectRatio = size.x / size.y; }
+    void SetAspectRatio(float ratio) { aspectRatio = Max(ratio, M_EPSILON); }
     void SetNearClip(float distance) { nearClip = Max(distance, M_EPSILON); }
     void SetFarClip(float distance) { farClip = Max(distance, M_EPSILON); }
-    /// Set vertical field of view in degrees.
-    void SetFov(float degrees) { fov = Clamp(degrees, 0.0f, 180.0f); }
-    /// Set orthographic vertical view size in world units. Also resets aspect ratio to 1.
-    void SetOrthoSize(float size) { orthoSize = size; aspectRatio = 1.0f; }
-    /// Set orthographic view width and height in world units. Also sets the aspect ratio.
-    void SetOrthoSize(const Vector2& size) { orthoSize = size.y; aspectRatio = size.x / size.y; }
-    void SetAspectRatio(float ratio) { aspectRatio = Max(ratio, M_EPSILON); }
     /// Set zoom factor, which narrows the view.
     void SetZoom(float level) { zoom = Max(level, M_EPSILON); }
     /// Set LOD bias. Higher values use more detailed LOD levels at a distance.
     void SetLodBias(float bias) { lodBias = Max(bias, M_EPSILON); }
-    void SetOrthographic(bool enable) { orthographic = enable; }
     /// Set whether to flip the projection vertically, for example when rendering to a texture that is later sampled upside down.
     void SetFlipVertical(bool enable) { flipVertical = enable; }
     /// Set whether to flip the culling mode. Should be enabled if either flipping vertically or rendering a reflection.
@@ -45,15 +44,19 @@ public:
     void SetViewMask(uint16_t mask) { viewMask = mask; }
     /// Move the camera with a world space translation vector.
     void Translate(const Vector3& translation) { worldTransform.Translate(translation); }
+    /// Copy view settings from another camera.
+    void CopyFrom(const Camera* src);
 
     float FarClip() const { return farClip; }
     /// Return near clip distance. Always 0 in orthographic mode.
     float NearClip() const { return orthographic ? 0.0f : nearClip; }
+    /// Field of view is relevant only in perspective mode.
     float Fov() const { return fov; }
     float OrthoSize() const { return orthoSize; }
     float AspectRatio() const { return aspectRatio; }
     float Zoom() const { return zoom; }
     float LodBias() const { return lodBias; }
+    bool IsPerspective() const { return !orthographic; }
     bool IsOrthographic() const { return orthographic; }
     bool FlipVertical() const { return flipVertical; }
     bool FlipCullMode() const { return flipCullMode; }
@@ -95,16 +98,15 @@ private:
     float zoom;
     float lodBias;
     float orthoSize;
+    float nearClip;
+    float farClip;
+    float fov;
+    float aspectRatio;
     bool orthographic;
     bool flipVertical;
     bool flipCullMode;
     bool useClipPlane;
     uint16_t viewMask;
-
-    Plane clipPlane;
     Matrix3x4 worldTransform;
-    float nearClip;
-    float farClip;
-    float fov;
-    float aspectRatio;
+    Plane clipPlane;
 };

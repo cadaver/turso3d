@@ -55,7 +55,7 @@ void AssetPreview::Init()
     Light* light = lightNode->CreateComponent<Light>();
     light->SetLightType(LIGHT_DIRECTIONAL);
 
-    camera.SetFov(CAMERA_FOV);
+    camera.SetPerspective(CAMERA_FOV);
     CreateSphere();
 }
 

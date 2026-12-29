@@ -14,17 +14,34 @@ Camera::Camera() :
     zoom(1.0f),
     lodBias(1.0f),
     orthoSize(DEFAULT_ORTHOSIZE),
+    nearClip(DEFAULT_NEARCLIP),
+    farClip(DEFAULT_FARCLIP),
+    fov(DEFAULT_FOV),
+    aspectRatio(1.0f),
     orthographic(false),
     flipVertical(false),
     flipCullMode(false),
     useClipPlane(false),
     viewMask(DEFAULT_VIEWMASK),
-    worldTransform(Matrix3x4::IDENTITY),
-    nearClip(DEFAULT_NEARCLIP),
-    farClip(DEFAULT_FARCLIP),
-    fov(DEFAULT_FOV),
-    aspectRatio(1.0f)
+    worldTransform(Matrix3x4::IDENTITY)
 {
+}
+
+void Camera::CopyFrom(const Camera* src)
+{
+    zoom = src->zoom;
+    lodBias = src->lodBias;
+    orthoSize = src->orthoSize;
+    nearClip = src->nearClip;
+    farClip = src->farClip;
+    fov = src->fov;
+    aspectRatio = src->aspectRatio;
+    orthographic = src->orthographic;
+    flipVertical = src->flipVertical;
+    flipCullMode = src->flipCullMode;
+    useClipPlane = src->useClipPlane;
+    viewMask = src->viewMask;
+    clipPlane = src->clipPlane;
 }
 
 Frustum Camera::WorldFrustum() const

@@ -263,9 +263,6 @@ bool ShadowView::SetupDirectional(uint32_t cascade, const BoundingBox* receiverB
         shadowBox.max.z -= move;
     }
 
-    shadowCamera.SetOrthographic(true);
-    shadowCamera.SetFarClip(shadowBox.max.z);
-
     Vector3 center = shadowBox.Center();
     Vector3 boxSize = shadowBox.Size();
     Vector2 size;
@@ -274,7 +271,8 @@ bool ShadowView::SetupDirectional(uint32_t cascade, const BoundingBox* receiverB
     else
         size.x = size.y = DirShadowViewSize(light, Max(boxSize.x, boxSize.y), texels);
 
-    shadowCamera.SetOrthoSize(size);
+    shadowCamera.SetOrthographic(size);
+    shadowCamera.SetFarClip(shadowBox.max.z);
     shadowCamera.SetZoom(1.0f);
 
     // Center shadow camera to the view space bounding box
@@ -298,11 +296,10 @@ bool ShadowView::SetupDirectional(uint32_t cascade, const BoundingBox* receiverB
 void ShadowView::SetupPerspective(const Vector3& position, const Quaternion& rotation, float fov, float farClip, float nearClip)
 {
     shadowCamera.SetWorldTransform(position, rotation);
-    shadowCamera.SetFov(fov);
+    shadowCamera.SetPerspective(fov);
     shadowCamera.SetZoom(1.0f);
     shadowCamera.SetFarClip(farClip);
     shadowCamera.SetNearClip(nearClip);
-    shadowCamera.SetOrthographic(false);
     shadowCamera.SetAspectRatio(1.0f);
 
     // Shadowcasters are sorted coarsely front-to-back by distance from the light
