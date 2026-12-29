@@ -38,9 +38,9 @@ public:
     /// Set whether to flip the culling mode. Should be enabled if either flipping vertically or rendering a reflection.
     void SetFlipCullMode(bool enable) { flipCullMode = enable; }
     /// Set a world space clip plane to use as an oblique near plane, for example for reflection rendering. Geometry on the negative side of the plane is clipped. Takes effect only when enabled and the camera is on the negative side of the plane.
-    void SetClipPlane(const Plane& plane) { clipPlane = plane; }
-    /// Set whether to use the oblique near clip plane.
-    void SetUseClipPlane(bool enable) { useClipPlane = enable; }
+    void SetClipPlane(const Plane& plane) { clipPlane = plane; useClipPlane = true; }
+    /// Disable use of the clip plane.
+    void ResetClipPlane() { useClipPlane = false; }
     /// Set bitmask of view layers to render. Drawables are rendered if their view layer bits intersect the mask. Default is all layers.
     void SetViewMask(uint16_t mask) { viewMask = mask; }
     /// Move the camera with a world space translation vector.
@@ -73,7 +73,7 @@ public:
     /// Return view space frustum with custom near and far clip distances.
     Frustum ViewSpaceSplitFrustum(float nearClip, float farClip) const;
     Matrix3x4 ViewMatrix() const { return WorldTransform().Inverse(); }
-    /// Return projection matrix. If API-specific, maps depth to OpenGL's -1 to 1 range instead of 0 to 1. Clippng iis also possible to disable.
+    /// Return projection matrix. If API-specific, maps depth to OpenGL's -1 to 1 range instead of 0 to 1. Clip plane is also possible to exclude (used to ensure properly functioning light frustum grid.)
     Matrix4 ProjectionMatrix(bool apiSpecific = true, bool includeClipPlane = true) const;
     /// Return the top-right corners of the near and far planes in view space.
     void FrustumSize(Vector3& near, Vector3& far) const;

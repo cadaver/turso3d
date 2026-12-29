@@ -163,7 +163,6 @@ void PlanarReflection::PostViewUpdate(View* view)
     reflectionCamera.SetViewMask(viewCamera->ViewMask());
     // Clip everything behind the mirror plane
     reflectionCamera.SetClipPlane(worldReflectionPlane);
-    reflectionCamera.SetUseClipPlane(true);
 
     // Add and update the reflection view
     view->AddLinkedView(&reflectionCamera, &viewFbo);
