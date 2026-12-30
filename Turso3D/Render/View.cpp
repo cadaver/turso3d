@@ -896,9 +896,10 @@ void View::UpdatePerViewUniforms(Camera* camera_, bool isMainView)
         perViewData.dirLightDirection = Vector4(perViewData.viewMatrix * Vector4(-dirLight->WorldDirection(), 0.0f), 0.0f);
         perViewData.dirLightColor = dirLight->EffectiveColor();
 
-        if (dirLight->ShadowViews().size())
+        if (dirLight->ShadowViews().size() && !isLinked)
         {
             // Cascades are selected in the shader by UV rects, so only the shadow max distance and fade need to be passed in terms of depth
+            // Linked views disable directional light shadows for now due to need to re-render from a different viewpoint instead of reusing
             float maxDepth = dirLight->ShadowCascadeSplits().y / farClip;
             float fadeStartDepth = dirLight->ShadowFadeStart() * maxDepth;
             std::vector<ShadowView>& views = dirLight->ShadowViews();
