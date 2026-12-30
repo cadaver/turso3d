@@ -492,7 +492,9 @@ std::vector<Component*> Scene::FindComponents(uint32_t typeId)
     for (auto it = components->begin(); it != components->end(); ++it)
     {
         Component* component = it->Get();
-        if (component && IsDerivedType(typeId, component->TypeId()))
+
+        // IsDerivedType() early-outs to true if the types are same
+        if (component && IsDerivedType(component->TypeId(), typeId))
             ret.push_back(component);
     }
 
