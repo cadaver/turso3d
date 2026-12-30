@@ -230,13 +230,18 @@ void View::Update(Scene* scene_, Camera* camera_, ShadowMap* shadowMap_, Occlusi
     if (shadowMap && !isLinked)
         shadowMap->Reset();
 
-    // If using occlusion, update octree as a background task
     Octree* octree = scene->GetOctree();
-    octree->Update(occlusionBuffer ? true : false);
 
-    // Rasterize occluders before culling, as both octants and drawables are tested against the occlusion buffer
-    PrepareOcclusion();
-    Tasks::Complete();
+    // If using occlusion, update octree as a background task
+    if (occlusionBuffer)
+    {
+        octree->Update(true);
+        // Rasterize occluders before culling, as both octants and drawables are tested against the occlusion buffer
+        PrepareOcclusion();
+        Tasks::Complete();
+    }
+    else
+        octree->Update(false);
 
     // Drawable processing tasks are acquired from worker threads and can not be allocated during culling.
     // If last frame ran out (and processed the rest inline), allocate more now
