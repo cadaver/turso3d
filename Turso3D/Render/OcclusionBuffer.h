@@ -14,6 +14,7 @@
 #include <vector>
 
 class Camera;
+class DebugRenderer;
 class Drawable;
 class ShaderProgram;
 class Texture;
