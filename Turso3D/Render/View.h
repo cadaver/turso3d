@@ -96,8 +96,8 @@ public:
     /// Return combined stats string of this view and linked views, with each on their own row.
     std::string CombinedStatsString() const;
 
-    /// Reserve a temporary view linked to this view and update it immediately. It will use the same shadow map, and will be rendered to the specified framebuffer during RenderLinkedViews(). Used for reflections.
-    View* AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissor = IntRect::ZERO, const Frustum* customFrustum = nullptr);
+    /// Reserve a temporary view linked to this view and update it immediately. It will use the same shadow map, optionally use the same occlusion buffer, and will be rendered to the specified framebuffer during RenderLinkedViews(). Used for reflections.
+    View* AddLinkedView(Camera* viewCamera, FrameBuffer* dest, bool useOcclusion = false, const IntRect& scissor = IntRect::ZERO, const Frustum* customFrustum = nullptr);
     /// Reserve a non-linked temporary view for rendering.
     static View* GetTemporaryView();
     /// Reset temporary views for the next frame. Called by Gfx::Present().

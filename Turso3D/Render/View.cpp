@@ -406,7 +406,7 @@ std::string View::CombinedStatsString() const
     return ret;
 }
 
-View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& scissorRect_, const Frustum* customFrustum)
+View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, bool useOcclusion, const IntRect& scissorRect_, const Frustum* customFrustum)
 {
     View* view = GetTemporaryView();
  
@@ -414,7 +414,7 @@ View* View::AddLinkedView(Camera* viewCamera, FrameBuffer* dest, const IntRect& 
     view->lodCamera = camera;
     view->isLinked = true;
     linkedViews.push_back({view, dest});
-    view->Update(scene, viewCamera, shadowMap, nullptr, false, scissorRect_, customFrustum);
+    view->Update(scene, viewCamera, shadowMap, useOcclusion ? occlusionBuffer : nullptr, false, scissorRect_, customFrustum);
 
     return view;
 }

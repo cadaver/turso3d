@@ -28,7 +28,7 @@ public:
 
     /// Set the reflection material, which should use the Reflection.glsl shader or similar. The material will be cloned to refer to the render texture. Default is Reflection.json.
     void SetReflectionMaterial(Material* material);
-    /// Set the destination geometry index. It will clone the original material and switch the diffuse texture to the rendered view. Model needs to be assigned first.
+    /// Set the destination geometry index. It will clone the original material and switch the diffuse texture to the rendered view. The drawable needs to exist and have valid geometries first.
     void SetGeometryIndex(size_t index);
     /// Set the reflection texture render resolution.
     void SetRenderSize(const IntVector2& size);
@@ -38,6 +38,8 @@ public:
     void SetViewMask(uint16_t mask) { viewMask = mask; }
     /// Set the far clip of the reflection camera for optimization. Default 0 uses the main camera's far clip.
     void SetFarClip(float farClip);
+    /// Set whether the reflection view should use occlusion culling. Default false.
+    void SetUseOcclusion(bool enable) { useOcclusion = enable; }
 
     Material* ReflectionMaterial() const;
     size_t GeometryIndex() const { return geometryIndex; }
@@ -45,23 +47,25 @@ public:
     const Vector3& ReflectionAxis() const { return reflectionAxis; }
     uint16_t ViewMask() const { return viewMask; }
     float FarClip() const { return farClip; }
-
+    bool UseOcclusion() const { return useOcclusion;
+    }
     void Init() override;
     void PostViewUpdate(View* view) override;
 
 protected:
+    void FreeGPU();
     void SetReflectionMaterialAttr(const ResourceRef& value);
     void SetGeometryIndexAttr(uint32_t value);
     ResourceRef ReflectionMaterialAttr() const;
     uint32_t GeometryIndexAttr() const;
-    void FreeGPU();
 
     size_t geometryIndex;
     IntVector2 renderSize;
     Vector3 reflectionAxis;
     float farClip;
     uint16_t viewMask;
-    uint16_t invisibleFrames;
+    uint8_t invisibleFrames;
+    bool useOcclusion;
 
     RefPtr<Material> reflectionMaterial;
     RefPtr<Material> originalMaterial;

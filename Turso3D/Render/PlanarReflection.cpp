@@ -19,7 +19,8 @@ PlanarReflection::PlanarReflection() :
     renderSize(DEFAULT_REFLECTION_RENDER_SIZE),
     farClip(0.0f), // Use main camera far clip by default
     viewMask(DEFAULT_VIEWMASK),
-    invisibleFrames(0)
+    invisibleFrames(0),
+    useOcclusion(false)
 {
 }
 
@@ -37,6 +38,7 @@ void PlanarReflection::Register()
     RegisterRefAttribute("reflectionaxis", &PlanarReflection::ReflectionAxis, &PlanarReflection::SetReflectionAxis, DEFAULT_REFLECTION_AXIS);
     RegisterAttribute("viewMask", &PlanarReflection::ViewMask, &PlanarReflection::SetViewMask, DEFAULT_VIEWMASK);
     RegisterAttribute("farClip", &PlanarReflection::FarClip, &PlanarReflection::SetFarClip, 0.0f);
+    RegisterAttribute("useOcclusion", &PlanarReflection::UseOcclusion, &PlanarReflection::SetUseOcclusion, false);
 }
 
 void PlanarReflection::SetReflectionMaterial(Material* material)
@@ -186,7 +188,7 @@ void PlanarReflection::PostViewUpdate(View* view)
     scissorFrustum.planes[PLANE_DOWN].Define(vertices[1], vertices[5], vertices[6]);
 
     // Add and update the reflection view
-    view->AddLinkedView(&reflectionCamera, &viewFbo, scissorRect, &scissorFrustum);
+    view->AddLinkedView(&reflectionCamera, &viewFbo, useOcclusion, scissorRect, &scissorFrustum);
 }
 
 void PlanarReflection::FreeGPU()
