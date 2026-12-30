@@ -714,6 +714,7 @@ private:
                 StaticModel* model = node->CreateComponent<StaticModel>();
                 model->SetModel(Cache::Load<Model>("Box.mdl"));
                 model->SetMaterial(Cache::Load<Material>("Stone.json"));
+                model->SetInstanced(false);
             }
 
             GLTFFile* gltf = Cache::Load<GLTFFile>("Agent.glb");
@@ -759,6 +760,7 @@ private:
                 StaticModel* model = node->CreateComponent<StaticModel>();
                 model->SetModel(Cache::Load<Model>("Box.mdl"));
                 model->SetMaterial(Cache::Load<Material>("Stone.json"));
+                model->SetInstanced(false);
             }
 
             for (int i = 0; i < 50; ++i)

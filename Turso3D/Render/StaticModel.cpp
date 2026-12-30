@@ -137,9 +137,10 @@ void StaticModel::PrepareRender(uint32_t /*threadIndex*/, MainBatchResult& resul
 
     scene->lastVisible[id] = Gfx::CurrentFrame();
 
-    // In case the model is a large piece of scenery, approximate the render far extent by adding half of the bounding box size.
+    // In case the model is a large unique piece of scenery, approximate the render far extent by adding half of the bounding box size.
     // This makes small and animating objects render in front more reliably to reduce overdraw
-    distance += worldBounds.Size().Length() * 0.5f;
+    if (!(drawableBits & DB_INSTANCED))
+        distance += worldBounds.Size().Length() * 0.5f;
 
     for (uint32_t i = 0; i < batches.Size(); ++i)
     {
