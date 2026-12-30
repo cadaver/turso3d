@@ -94,7 +94,7 @@ void ResourcePicker::CollectNames(uint32_t typeId)
     std::set<std::string> uniqueNames;
 
     // Include loaded resources, which may exist only inside a container such as a GLTF file
-    for (Resource* resource : Cache::ResourcesByType(typeId))
+    for (Resource* resource : Cache::FindResources(typeId))
     {
         if (!resource->Name().empty())
             uniqueNames.insert(resource->Name());

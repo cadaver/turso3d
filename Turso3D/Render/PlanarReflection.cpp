@@ -30,6 +30,7 @@ PlanarReflection::~PlanarReflection()
 void PlanarReflection::Register()
 {
     RegisterType<PlanarReflection>();
+    CopyBaseAttributes<PlanarReflection, Logic>();
     RegisterMixedRefAttribute("reflectionMaterial", &PlanarReflection::ReflectionMaterialAttr, &PlanarReflection::SetReflectionMaterialAttr);
     RegisterAttribute("geometryIndex", &PlanarReflection::GeometryIndexAttr, &PlanarReflection::SetGeometryIndexAttr, DEFAULT_REFLECTION_GEOMETRY);
     RegisterRefAttribute("renderSize", &PlanarReflection::RenderSize, &PlanarReflection::SetRenderSize, DEFAULT_REFLECTION_RENDER_SIZE);

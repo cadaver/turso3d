@@ -51,10 +51,10 @@ void RegisterObjects()
     AnimatedModel::Register();
     Light::Register();
     BillboardSet::Register();
-    PlanarReflection::Register();
 
     RigidBody::Register();
 
     Logic::Register();
     ParticleEmitter::Register();
+    PlanarReflection::Register();
 }

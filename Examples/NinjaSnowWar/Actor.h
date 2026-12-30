@@ -76,24 +76,12 @@ public:
     }
 
     static void SetPointsCallback(PointsCallback callback);
-    /// Return all existing actors of a type.
-    static const std::vector<Actor*>& ActorsByType(uint32_t typeId);
-    /// Return all existing actors.
-    static std::vector<Actor*> AllActors();
-    /// Clear actors by type after scene load. The proper actors will be reregistered by their Init() functions.
-    static void ClearActorsByType();
-
-    template <class T> static const std::vector<Actor*>& ActorsByType()
-    {
-        return ActorsByType(T::TypeIdStatic());
-    }
 
 protected:
     void SetMaxHealthAttr(int newMaxHealth) { maxHealth = newMaxHealth; }
 
     Node* node;
     RigidBody* rigidBody;
-    uint32_t actorType;
 
     int side;
     int lastDamageSide;

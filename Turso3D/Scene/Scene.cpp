@@ -397,14 +397,14 @@ void Scene::RemoveNode(Node* node, bool immediate)
 {
     if (!node)
         return;
-    
+
     if (InPostUpdate() || !immediate)
     {
         SpinLockGuard lock(removeQueueLock);
         removeQueue.push_back(node->Id());
         return;
     }
-    
+
     uint32_t id = node->Id();
     nodes[id].Reset();
 }
@@ -457,6 +457,8 @@ uint32_t Scene::GetFreeNodeId(uint32_t parentId)
 
 Node* Scene::FindNode(const std::string& name) const
 {
+    ZoneScoped;
+
     for (size_t i = 1; i < nodes.size(); ++i)
     {
         if (nodes[i] && names[i] == name)
@@ -469,6 +471,32 @@ Node* Scene::FindNode(const std::string& name) const
 Node* Scene::FindNode(const char* name) const
 {
     return FindNode(std::string(name));
+}
+
+std::vector<Component*> Scene::FindComponents(uint32_t typeId)
+{
+    ZoneScoped;
+
+    std::vector<Component*> ret;
+    const std::vector<AutoPtr<Component> >* components;
+
+    if (typeId >= TYPEID_LOGIC)
+        components = &logics;
+    else if (typeId >= TYPEID_PHYSICAL)
+        components = &physicals;
+    else if (typeId >= TYPEID_DRAWABLE)
+        components = &drawables;
+    else
+        return ret;
+
+    for (auto it = components->begin(); it != components->end(); ++it)
+    {
+        Component* component = it->Get();
+        if (component && IsDerivedType(typeId, component->TypeId()))
+            ret.push_back(component);
+    }
+
+    return ret;
 }
 
 void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
@@ -522,6 +550,8 @@ void Scene::EnsureUpdateOrder(Node* node, uint32_t parentId)
 
 void Scene::PostLoad(const ObjectResolver& resolver)
 {
+    ZoneScoped;
+
     for (auto it = resolver.begin(); it != resolver.end(); ++it)
     {
         if (it->second && it->second->TypeId() == Node::TypeIdStatic())

@@ -111,9 +111,9 @@ public:
     Node* FindChild(const std::string& name = JSONValue::emptyString, bool recursive = true) const;
     Node* FindChild(const char* name, bool recursive = true) const;
     Node* FindChild(StringHash nameHash, bool recursive = true) const;
-    /// Return a node's component by typeId or null if not found. If type has been registered as a derived type, querying for the base class works too.
+    /// Return component in the node that is type or derived from it, or null if not found.
     Component* GetComponent(uint32_t typeId) const;
-    /// Find first occurrence of a component in self or in child nodes. Optionally recurse into the child hierarchy if not found.
+    /// Find first occurrence of a component that is of type or derived from it in self or in child nodes. Optionally recurse into the child hierarchy if not found.
     Component* FindComponent(uint32_t typeId, bool recursive = true) const;
     /// Return all components: drawable, physical and logic, if present.
     std::vector<Component*> Components() const;

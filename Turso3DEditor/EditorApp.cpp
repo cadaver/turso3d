@@ -245,6 +245,8 @@ void EditorApp::ShowMessage(const std::string& text)
 
 void EditorApp::DrawUI(float dt)
 {
+    ZoneScoped;
+
     ImGui::PushFont(nullptr, 15.5f);
 
     DrawMenu();

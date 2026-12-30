@@ -665,7 +665,7 @@ Component* Node::GetComponent(uint32_t typeId) const
     else if (typeId >= TYPEID_DRAWABLE)
         ret = scene->drawables[id];
 
-    // IsDerivedType() early-outs to true if the types are same, so can do simply this.
+    // IsDerivedType() early-outs to true if the types are same
     if (ret && Object::IsDerivedType(ret->TypeId(), typeId))
         return ret;
     else

@@ -10,7 +10,6 @@
 
 #include <algorithm>
 
-static std::map<uint32_t, std::vector<Actor*> > actorsByType;
 static PointsCallback pointsCallback = nullptr;
 
 static const char* sideNames[] =
@@ -24,7 +23,6 @@ static const char* sideNames[] =
 
 Actor::Actor() :
     rigidBody(nullptr),
-    actorType(0),
     side(SIDE_NEUTRAL),
     lastDamageSide(SIDE_NEUTRAL),
     health(1),
@@ -37,13 +35,6 @@ Actor::Actor() :
 
 Actor::~Actor()
 {
-    std::vector<Actor*>& actors = actorsByType[actorType];
-    auto it = std::find(actors.begin(), actors.end(), this);
-    if (it != actors.end())
-    {
-        *it = actors.back();
-        actors.pop_back();
-    }
 }
 
 void Actor::Register()
@@ -61,10 +52,6 @@ void Actor::Init()
 {
     node = GetNode();
     SetUpdateMode(UPDATE_MAIN);
-
-    // Make copy of the typeid so that it survives to the destructor
-    actorType = TypeId();
-    actorsByType[actorType].push_back(this);
 }
 
 void Actor::Remove(bool immediate)
@@ -186,24 +173,4 @@ void Actor::AwardPoints(int points, bool kill)
 void Actor::SetPointsCallback(PointsCallback callback)
 {
     pointsCallback = callback;
-}
-
-void Actor::ClearActorsByType()
-{
-    actorsByType.clear();
-}
-
-const std::vector<Actor*>& Actor::ActorsByType(uint32_t typeId)
-{
-    return actorsByType[typeId];
-}
-
-std::vector<Actor*> Actor::AllActors()
-{
-    std::vector<Actor*> ret;
-
-    for (auto it = actorsByType.begin(); it != actorsByType.end(); ++it)
-        ret.insert(ret.end(), it->second.begin(), it->second.end());
-
-    return ret;
 }

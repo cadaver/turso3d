@@ -173,7 +173,7 @@ Resource* Get(uint32_t typeId, const std::string& name)
     return GetInternal(typeId, name, found);
 }
 
-std::vector<Resource*> ResourcesByType(uint32_t typeId)
+std::vector<Resource*> FindResources(uint32_t typeId)
 {
     std::vector<Resource*> ret;
 

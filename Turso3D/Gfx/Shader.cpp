@@ -66,11 +66,11 @@ ShaderProgram* Shader::CreateProgram(const std::string& vsDefinesIn, const std::
 
 void Shader::ListPrograms(JSONValue& dest)
 {
-    std::vector<Resource*> allShaders = Cache::ResourcesByType<Shader>();
+    std::vector<Shader*> allShaders = Cache::FindResources<Shader>();
     
     for (auto it = allShaders.begin(); it != allShaders.end(); ++it)
     {
-        Shader* shader = static_cast<Shader*>(*it);
+        Shader* shader = *it;
 
         // The programs are stored with both normalized & non-normalized defines. Store only the unique programs
         std::set<ShaderProgram*> programs;

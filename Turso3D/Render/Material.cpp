@@ -465,24 +465,13 @@ void Material::SetGlobalShaderDefines(const std::string& vsDefines_, const std::
     if (globalFSDefines.length())
         globalFSDefines += " ";
 
-    std::vector<Resource*> allMaterials = Cache::ResourcesByType<Material>();
+    std::vector<Material*> allMaterials = Cache::FindResources<Material>();
 
     for (auto it = allMaterials.begin(); it != allMaterials.end(); ++it)
-        ResetShaderPrograms(static_cast<Material*>(*it));
+        (*it)->ResetShaderPrograms();
 
-    ResetShaderPrograms(defaultMaterial);
-}
-
-void Material::ResetShaderPrograms(Material* material)
-{
-    if (!material)
-        return;
-
-    for (size_t i = 0; i < MAX_PASS_TYPES; ++i)
-    {
-        if (material->passes[i])
-            material->passes[i]->ResetShaderPrograms();
-    }
+    if (defaultMaterial)
+        defaultMaterial->ResetShaderPrograms();
 }
 
 void Material::SetCullMode(CullMode mode)
@@ -508,6 +497,15 @@ void Material::Bind()
 
     if (uniformBuffer)
         uniformBuffer->Bind(UB_MATERIALDATA);
+}
+
+void Material::ResetShaderPrograms()
+{
+    for (size_t i = 0; i < MAX_PASS_TYPES; ++i)
+    {
+        if (passes[i])
+            passes[i]->ResetShaderPrograms();
+    }
 }
 
 void Material::CreateOrUpdateUniformBuffer()

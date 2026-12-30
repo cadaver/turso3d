@@ -124,6 +124,8 @@ public:
     void SetSortGroup(uint8_t group);
     /// Bind textures and uniform buffer. Update uniforms if were changed. Safe to call only from the main thread.
     void Bind();
+    /// Reset cached shaders in all passes. Called when global shader defines change.
+    void ResetShaderPrograms();
 
     Pass* GetPass(PassType type) const { return passes[type]; }
     Texture* GetTexture(size_t index) const { return textures[index]; }
@@ -144,8 +146,6 @@ public:
 
     /// Set shader defines applied to all materials. Clears cached shader programs of all materials in the resource cache.
     static void SetGlobalShaderDefines(const std::string& vsDefines, const std::string& fsDefines);
-    /// Clear cached shader programs of a material's passes.
-    static void ResetShaderPrograms(Material* material);
     /// Return the default untextured material used for drawables with no material assigned, creating it on first use.
     static Material* DefaultMaterial();
     static void FreeDefaultMaterial();

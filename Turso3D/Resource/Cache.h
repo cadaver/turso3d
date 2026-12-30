@@ -37,7 +37,7 @@ bool Exists(const std::string& name);
 /// Return a file's last modified time from the search dirs, or 0 if not found.
 uint32_t LastModifiedTime(const std::string& name);
 const std::vector<std::string>& SearchDirs();
-std::vector<Resource*> ResourcesByType(uint32_t typeId);
+std::vector<Resource*> FindResources(uint32_t typeId);
 
 /// Normalize a resource name: convert backslashes, remove "./" and "../", and make relative to a search dir if the name includes one.
 std::string SanitateFileName(const std::string& name);
@@ -48,6 +48,6 @@ template <class T> T* Load(const std::string& name) { return static_cast<T*>(Loa
 template <class T> T* Get(const std::string& name) { return static_cast<T*>(Get(T::TypeIdStatic(), name)); }
 /// Reset the pointer and remove the resource from the cache. It is destroyed if the pointer held the last other reference.
 template <class T> bool Free(RefPtr<T>& resource) { Resource* ptr = resource.Get(); resource.Reset(); return Free(ptr); }
-template <class T> std::vector<Resource*> ResourcesByType() { return ResourcesByType(T::TypeIdStatic()); }
+template <class T> std::vector<T*> FindResources() { std::vector<T*> ret; auto resources = FindResources(T::TypeIdStatic()); for (auto resource : resources) ret.push_back(static_cast<T*>(resource)); return ret; }
 
 }

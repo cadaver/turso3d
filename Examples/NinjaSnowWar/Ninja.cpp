@@ -13,6 +13,8 @@
 #include "Render/ParticleEmitter.h"
 #include "Resource/Cache.h"
 
+#include <tracy/Tracy.hpp>
+
 static const float NINJA_MOVEFORCE = 130000.0f;
 static const float NINJA_INAIRMOVEFORCE = 15000.0f;
 static const float NINJA_DAMPINGFORCE = 25000.0f;
@@ -159,6 +161,8 @@ void Ninja::Init()
 
 void Ninja::Update(float deltaTime)
 {
+    ZoneScoped;
+
     // Check health
     if (health <= 0)
     {
@@ -548,16 +552,16 @@ void Ninja::FindNewTarget()
 {
     newTargetTimer = 0.0f;
 
-    const std::vector<Actor*>& ninjas = ActorsByType<Ninja>();
+    std::vector<Ninja*> ninjas = scene->FindComponents<Ninja>();
     float closestDistance = M_MAX_FLOAT;
-    for (Actor* actor : ninjas)
+    for (Ninja* ninja : ninjas)
     {
-        if (actor->Side() != side && actor->Health() > 0)
+        if (ninja->Side() != side && ninja->Health() > 0)
         {
-            float distance = (node->WorldPosition() - actor->GetNode()->WorldPosition()).LengthSquared();
+            float distance = (node->WorldPosition() - ninja->GetNode()->WorldPosition()).LengthSquared();
             if (distance < closestDistance)
             {
-                target = static_cast<Ninja*>(actor);
+                target = ninja;
                 closestDistance = distance;
             }
         }

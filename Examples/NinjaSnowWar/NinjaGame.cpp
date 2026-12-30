@@ -25,6 +25,7 @@
 #include "UI/UI.h"
 
 #include <SDL3/SDL.h>
+#include <tracy/Tracy.hpp>
 
 static const float CAMERA_MIN_DIST = 0.25f;
 static const float CAMERA_MAX_DIST = 5.0f;
@@ -160,6 +161,8 @@ void NinjaGame::Stop()
 
 void NinjaGame::Update(float dt, const GameInput& input)
 {
+    ZoneScoped;
+
     assert(scene);
 
     UpdateGame(dt, input);
@@ -188,8 +191,6 @@ bool NinjaGame::Save(Stream& dest)
 bool NinjaGame::Load(Stream& src)
 {
     assert(scene);
-
-    Actor::ClearActorsByType();
 
     if (!scene->LoadJSON(src))
         return false;
@@ -262,7 +263,7 @@ Ninja* NinjaGame::SpawnNinja(const Vector3& position, const Quaternion& rotation
 void NinjaGame::NewGame()
 {
     // Clear all existing actors (immediate remove) when a new game begins
-    std::vector<Actor*> allActors = Actor::AllActors();
+    std::vector<Actor*> allActors = scene->FindComponents<Actor>();
     for (Actor* actor : allActors)
         actor->Remove(true);
 
@@ -295,12 +296,23 @@ void NinjaGame::ResetGame()
 
 void NinjaGame::SpawnObjects(float dt)
 {
+    ZoneScoped;
+
     // Spawn powerups
     powerupSpawnTimer += dt;
     if (powerupSpawnTimer >= POWERUP_SPAWN_INTERVAL)
     {
         powerupSpawnTimer = 0.0f;
-        size_t numPowerups = Actor::ActorsByType<SnowCrate>().size() + Actor::ActorsByType<Potion>().size();
+        
+        // Check combined amount of crates & potions
+        int numPowerups = 0;
+        for (Actor* actor : scene->FindComponents<Actor>())
+        {
+            uint32_t typeId = actor->TypeId();
+            if (typeId == SnowCrate::TypeIdStatic() || typeId == Potion::TypeIdStatic())
+                ++numPowerups;
+        }
+        
         if (numPowerups < MAX_POWERUPS)
         {
             float xOffset = Random(-POWERUP_SPAWN_MAX_OFFSET, POWERUP_SPAWN_MAX_OFFSET);
@@ -317,9 +329,9 @@ void NinjaGame::SpawnObjects(float dt)
     {
         enemySpawnTimer = 0.0f;
         int numEnemies = 0;
-        for (Actor* actor : Actor::ActorsByType<Ninja>())
+        for (Ninja* ninja : scene->FindComponents<Ninja>())
         {
-            if (actor->Side() == SIDE_ENEMY)
+            if (ninja->Side() == SIDE_ENEMY)
                 ++numEnemies;
         }
 
@@ -407,6 +419,8 @@ void NinjaGame::UpdateCamera()
 
 void NinjaGame::DrawHUD(ImDrawList* list, const ImVec2& position, const ImVec2& size)
 {
+    ZoneScoped;
+
     hiscore = Max(hiscore, score);
 
     float width = size.x;

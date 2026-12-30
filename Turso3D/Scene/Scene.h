@@ -111,6 +111,8 @@ public:
     /// Find a node by name, or null if not found.
     Node* FindNode(const std::string& name) const;
     Node* FindNode(const char* name) const;
+    /// Find all components of type or derived type in the scene.
+    std::vector<Component*> FindComponents(uint32_t typeId);
     Octree* GetOctree() { return octree; }
     PhysicsWorld* GetPhysicsWorld() { return physicsWorld; }
     LightEnvironment* GetLightEnvironment() { return lightEnvironment; }
@@ -154,6 +156,8 @@ public:
 
     // JSON data of components whose type was not registered on load, by node id
     std::map<uint32_t, std::vector<JSONValue> > unknownComponents;
+
+    template <class T> std::vector<T*> FindComponents() { std::vector<T*> ret; auto components = FindComponents(T::TypeIdStatic()); for (auto component : components) ret.push_back(static_cast<T*>(component)); return ret; }
 
 private:
     void StoreNodeData(uint32_t id, Node* node, const std::string& name = JSONValue::emptyString, const LocalTransform& localTransform = LocalTransform(), const Matrix3x4& worldTransform = Matrix3x4::IDENTITY, 

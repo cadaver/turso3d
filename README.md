@@ -75,13 +75,13 @@ Use Ctrl+Z to undo and Ctrl+Y to redo. If an editor subclass modifies the scene 
 
 The asset browser at the bottom shows the contents of the resource directories, with previews of models, materials and textures. Double-click a directory or a GLTF file to see inside. Models, GLTF and node files can be dragged to the viewport or to the hierarchy, materials to an object in either, and assets to matching fields in the inspector. The right mouse button shows more actions. Use Refresh after files have changed on disk; resources that are already loaded are not reloaded.
 
-F5 plays the scene inside the editor, pressing it again stops. F6 pauses and F7 runs a single frame. Playing happens in a copy of the scene, so whatever the game or you change in it is discarded. By default only physics, animation and logic components run. To run a whole game, override BeginPlay(), EndPlay(), UpdatePlay(), PlayCamera() and DrawPlayUI() in the EditorApp subclass. The game then receives the keyboard and mouse until Esc is pressed, and again after clicking in the viewport. F8 switches between the game's camera and the editor's camera, with which the running scene can be examined and modified.
+F5 plays the scene inside the editor, pressing it again stops. F6 pauses and F7 runs a single frame. Playing happens in a copy of the scene, so whatever the game or you change in it is discarded. By default only physics, animation and logic components run. To run a whole game, subclass EditorApp and override the necessary functions. The game then receives the keyboard and mouse until Esc is pressed, and again after clicking in the viewport. F8 switches between the game's camera and the editor's camera.
 
 By default the inspector lists the attributes of each object, using the ranges, descriptions and enum names given when registering them. To customize this, override RegisterEditors() in the EditorApp subclass.
 
-The Tools menu has two asset operations. Create occluder model simplifies the selected static model's model into an occluder model with chosen triangle count, error limit, geometries and options, saves it next to the model's file with an _Occluder suffix, and assigns it. Save GLTF resources saves the models, materials, textures and animations inside a GLTF file as separate files: textures in their original format, and materials referring to the saved textures.
+The Tools menu has two asset operations. "Create occluder model" simplifies the selected static model's model with chosen triangle count, error limit, geometries and options, and saves it next to the model's file. "Save GLTF resources" saves models, materials, textures and animations inside a GLTF file as separate files.
 
-A logic component's Init() runs both when it is created and when it is loaded. If Init() creates other components or nodes, it should create only the missing ones, as loaded components already have their saved, possibly edited settings. The NinjaSnowWar actors are examples.
+A logic component's Init() runs both when it is created and when it is loaded. If Init() creates other components or nodes, it should create only the missing ones, as loaded components already have their saved, possibly edited settings. See NinjaSnowWar actor classes for reference.
 
 ## Web test builds
 
